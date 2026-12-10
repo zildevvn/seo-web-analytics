@@ -1500,4 +1500,353 @@ class SWA_GEO {
 			}
 		}
 	}
+
+	/**
+	 * =========================================================================
+	 * GEO PHASE 5: AI SEARCH OPPORTUNITY & ACTION PLAN
+	 * =========================================================================
+	 */
+
+	/**
+	 * Aggregate GEO Phases 1-4 + GA4 AI Referral into 7 actionable GEO opportunity categories.
+	 */
+	public static function build_phase5_opportunities( int $site_id, int $days = 30, bool $sync_actions = false ): array {
+		global $wpdb;
+
+		$base          = self::resolve_site_base( $site_id );
+		$fallback_url  = '' !== $base ? ( $base . '/' ) : '';
+		$links         = SWA_DB::get_site_links( $site_id );
+		$items         = array();
+		$counts        = array(
+			'brand_missing'    => 0,
+			'not_cited'        => 0,
+			'competitor_ahead' => 0,
+			'inaccurate_ai'    => 0,
+			'url_not_crawled'  => 0,
+			'low_info_gain'    => 0,
+			'low_ai_traffic'   => 0,
+		);
+
+		$add_item = static function ( array $item ) use ( &$items, &$counts ): void {
+			$cat = $item['category_key'] ?? '';
+			if ( isset( $counts[ $cat ] ) ) {
+				++$counts[ $cat ];
+			}
+			$items[] = $item;
+		};
+
+		// Load Phase 1, 2, 4, and GA4 AI Referral data.
+		$geo_audit = json_decode( (string) get_post_meta( $site_id, '_swa_geo_audit', true ), true );
+		$geo_vis   = json_decode( (string) get_post_meta( $site_id, '_swa_geo_visibility', true ), true );
+		$geo_p4    = json_decode( (string) get_post_meta( $site_id, '_swa_geo_phase4_audit', true ), true );
+		$ai_ref    = json_decode( (string) get_post_meta( $site_id, '_swa_ga4_ai_referral_' . $days, true ), true );
+		$crawl_rep = self::get_crawl_report( $site_id, $days );
+
+		$own_host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $base, PHP_URL_HOST ) ) );
+
+		// 1, 2, 3, 4 (from Phase 2 Visibility Prompts).
+		$vis_rows = is_array( $geo_vis['results'] ?? null ) ? $geo_vis['results'] : array();
+		foreach ( $vis_rows as $vr ) {
+			$prompt_txt = (string) ( $vr['prompt'] ?? '' );
+			if ( '' === $prompt_txt ) {
+				continue;
+			}
+			$matched_url = self::match_prompt_to_url( $prompt_txt, $links, $fallback_url );
+			$cited_doms  = is_array( $vr['cited_domains'] ?? null ) ? $vr['cited_domains'] : array();
+			$cited_str   = ! empty( $cited_doms ) ? implode( ', ', array_slice( $cited_doms, 0, 4 ) ) : 'Chưa có nguồn trích dẫn';
+
+			if ( empty( $vr['brand_mentioned'] ) ) {
+				$add_item(
+					array(
+						'category_key'       => 'brand_missing',
+						'category_label'     => 'Brand không xuất hiện',
+						'direction'          => 'Xây dựng Brand Authority',
+						'priority'           => 'P1',
+						'title'              => '[GEO] Brand chưa xuất hiện với prompt: ' . $prompt_txt,
+						'target_url'         => $matched_url,
+						'target_query'       => $prompt_txt,
+						'evidence'           => 'AI Engine (' . ( $vr['engine'] ?? 'Gemini' ) . ') không nhắc tới thương hiệu. Nguồn trích dẫn hiện tại: ' . $cited_str . '.',
+						'cause'              => 'Độ phủ thực thể thương hiệu (Brand Entity) và tín hiệu uy tín ngoài website (PR, TripAdvisor, Google Maps, báo chí) cho chủ đề này còn yếu.',
+						'solution'           => 'Xây dựng bài chuyên sâu gắn Brand Entity + bổ sung Schema Organization/sameAs và tăng đề cập thương hiệu trên các nguồn thứ ba uy tín.',
+						'expected_kpi'       => 'Brand được AI nhắc tên khi kiểm tra lại prompt này (Brand Mention = Có).',
+						'measurement_method' => 'Chạy lại Phase 2 AI Visibility trong Tab 08.',
+					)
+				);
+			} elseif ( empty( $vr['domain_cited'] ) ) {
+				$add_item(
+					array(
+						'category_key'       => 'not_cited',
+						'category_label'     => 'Không được AI trích dẫn',
+						'direction'          => 'Cải thiện chất lượng nguồn nội dung',
+						'priority'           => 'P1',
+						'title'              => '[GEO] Nhắc tên nhưng chưa trích dẫn link: ' . $prompt_txt,
+						'target_url'         => $matched_url,
+						'target_query'       => $prompt_txt,
+						'evidence'           => 'AI có nhắc thương hiệu nhưng không gắn link domain. Nguồn được trích: ' . $cited_str . '.',
+						'cause'              => 'Trang đích thiếu đoạn trả lời trực tiếp (Direct Answer), bảng giá/thông số chuẩn hoặc thiếu FAQPage Schema để AI lấy làm nguồn trích dẫn.',
+						'solution'           => 'Mở Modal "Tối ưu AI" cho URL mục tiêu, chèn đoạn Direct Answer 40–60 từ, bảng tóm tắt HTML và FAQ Schema.',
+						'expected_kpi'       => 'Domain xuất hiện trong danh sách Citations của AI.',
+						'measurement_method' => 'Chạy lại Phase 2 AI Visibility trong Tab 08.',
+					)
+				);
+			}
+
+			// 3. Competitor ahead.
+			$competitors = array();
+			foreach ( $cited_doms as $cd ) {
+				$clean_cd = strtolower( preg_replace( '/^www\./i', '', (string) $cd ) );
+				if ( '' !== $clean_cd && $clean_cd !== $own_host ) {
+					$competitors[] = $clean_cd;
+				}
+			}
+			if ( ! empty( $competitors ) && empty( $vr['domain_cited'] ) ) {
+				$add_item(
+					array(
+						'category_key'       => 'competitor_ahead',
+						'category_label'     => 'Đối thủ được đề xuất nhiều hơn',
+						'direction'          => 'Phân tích khoảng cách nội dung và thương hiệu',
+						'priority'           => 'P2',
+						'title'              => '[GEO] Đối thủ chiếm trích dẫn AI: ' . implode( ', ', array_slice( $competitors, 0, 2 ) ),
+						'target_url'         => $matched_url,
+						'target_query'       => $prompt_txt,
+						'evidence'           => 'Đối thủ (' . implode( ', ', array_slice( $competitors, 0, 3 ) ) . ') được AI trích dẫn thay vì ' . ( $own_host ?: 'domain của bạn' ) . '.',
+						'cause'              => 'Đối thủ có cấu trúc dữ liệu so sánh, độ phủ chủ đề (Topical Coverage) hoặc uy tín nguồn cao hơn cho prompt này.',
+						'solution'           => 'Đối chiếu nội dung của đối thủ đang được trích dẫn, bổ sung bảng so sánh, kinh nghiệm thực tế và thông số chi tiết hơn.',
+						'expected_kpi'       => 'Domain lọt Top nguồn trích dẫn cạnh tranh trực tiếp với đối thủ.',
+						'measurement_method' => 'Theo dõi Bảng xếp hạng Nguồn trích dẫn ở Phase 2.',
+					)
+				);
+			}
+		}
+
+		// 4. AI cung cấp thông tin sai / thiếu nguồn chính thức (from Phase 3 factual_accuracy & entity_clarity + Phase 4 entity_ok).
+		$opt_rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s",
+				$site_id,
+				$wpdb->esc_like( '_swa_geo_opt_' ) . '%'
+			),
+			ARRAY_A
+		);
+		$low_ig_urls = array();
+		if ( is_array( $opt_rows ) ) {
+			foreach ( $opt_rows as $orow ) {
+				$opt = json_decode( (string) $orow['meta_value'], true );
+				if ( ! is_array( $opt ) || empty( $opt['url'] ) ) {
+					continue;
+				}
+				$cs       = is_array( $opt['criteria_scores'] ?? null ) ? $opt['criteria_scores'] : array();
+				$fact_sc  = (int) ( $cs['factual_accuracy']['score'] ?? 100 );
+				$ent_sc   = (int) ( $cs['entity_clarity']['score'] ?? 100 );
+				$ig_sc    = (int) ( $cs['information_gain']['score'] ?? 100 );
+				$opt_url  = (string) $opt['url'];
+				$opt_path = (string) wp_parse_url( $opt_url, PHP_URL_PATH );
+
+				if ( $fact_sc < 70 || $ent_sc < 70 ) {
+					$add_item(
+						array(
+							'category_key'       => 'inaccurate_ai',
+							'category_label'     => 'AI cung cấp thông tin sai',
+							'direction'          => 'Cải thiện nguồn thông tin chính thức',
+							'priority'           => 'P1',
+							'title'              => '[GEO] Nguy cơ AI hiểu sai thông tin chính thức: ' . ( $opt_path ?: $opt_url ),
+							'target_url'         => $opt_url,
+							'target_query'       => '',
+							'evidence'           => "Độ chính xác thông tin: {$fact_sc}/100 | Độ rõ ràng thực thể: {$ent_sc}/100. " . ( $cs['factual_accuracy']['note'] ?? '' ),
+							'cause'              => 'Thông tin giá, lịch trình, địa chỉ hoặc thực thể thương hiệu chưa được chuẩn hóa rõ ràng trên trang chính thức & JSON-LD.',
+							'solution'           => 'Cập nhật số liệu mới nhất (giá vé, giờ mở cửa, liên hệ chính thức), bổ sung Schema Organization/TravelAgency và /llms.txt làm nguồn chuẩn.',
+							'expected_kpi'       => 'Factual Accuracy & Entity Clarity đạt >= 80/100.',
+							'measurement_method' => 'Chạy lại "Tạo lại bằng AI" ở Phase 3 & kiểm tra Phase 4.',
+						)
+					);
+				}
+
+				if ( $ig_sc < 75 ) {
+					$low_ig_urls[ $opt_url ] = true;
+					$add_item(
+						array(
+							'category_key'       => 'low_info_gain',
+							'category_label'     => 'Nội dung thiếu thông tin độc đáo',
+							'direction'          => 'Bổ sung dữ liệu và kinh nghiệm thực tế',
+							'priority'           => 'P2',
+							'title'              => '[GEO] Bổ sung Information Gain (dữ liệu thực tế): ' . ( $opt_path ?: $opt_url ),
+							'target_url'         => $opt_url,
+							'target_query'       => '',
+							'evidence'           => "Điểm Information Gain: {$ig_sc}/100. " . ( $cs['information_gain']['note'] ?? '' ),
+							'cause'              => 'Nội dung còn chung chung, thiếu trải nghiệm thực tế (first-hand), số liệu khảo sát hoặc mẹo địa phương độc quyền.',
+							'solution'           => 'Chèn các gợi ý Information Gain đã sinh ở Phase 3 (lưu ý thời tiết, khung giờ vắng khách, bảng giá thực tế, ảnh/review thật).',
+							'expected_kpi'       => 'Điểm Information Gain đạt >= 80/100.',
+							'measurement_method' => 'Chấm lại 8 tiêu chí GEO Phase 3.',
+						)
+					);
+				}
+			}
+		}
+
+		// Also catch Phase 1 URLs missing concrete facts if not already flagged in Phase 3.
+		foreach ( array_slice( is_array( $geo_audit['urls'] ?? null ) ? $geo_audit['urls'] : array(), 0, 10 ) as $u ) {
+			$u_url = (string) ( $u['url'] ?? '' );
+			if ( '' !== $u_url && empty( $u['has_facts'] ) && ! isset( $low_ig_urls[ $u_url ] ) ) {
+				$add_item(
+					array(
+						'category_key'       => 'low_info_gain',
+						'category_label'     => 'Nội dung thiếu thông tin độc đáo',
+						'direction'          => 'Bổ sung dữ liệu và kinh nghiệm thực tế',
+						'priority'           => 'P2',
+						'title'              => '[GEO] Thiếu số liệu & kinh nghiệm thực tế: ' . ( $u['path'] ?? $u_url ),
+						'target_url'         => $u_url,
+						'target_query'       => '',
+						'evidence'           => 'Phase 1 GEO Audit ghi nhận trang thiếu bảng giá, thời lượng, khoảng cách hoặc số liệu thực tế.',
+						'cause'              => 'AI ưu tiên trích dẫn các trang có dữ liệu định lượng và kinh nghiệm thực tế rõ ràng.',
+						'solution'           => 'Bổ sung bảng giá/thời gian chi tiết và kinh nghiệm thực tế bằng công cụ "Tối ưu AI" ở Tab 08.',
+						'expected_kpi'       => 'GEO Score tăng >= 75/100.',
+						'measurement_method' => 'Quét lại GEO Audit Phase 1.',
+					)
+				);
+			}
+		}
+
+		// 5. URL không được AI truy cập (from Phase 4 bot matrix, HTTP errors & uncrawled important URLs).
+		foreach ( is_array( $geo_p4['bot_matrix'] ?? null ) ? $geo_p4['bot_matrix'] : array() as $b ) {
+			if ( 'ai_search' === ( $b['group'] ?? '' ) && ( empty( $b['robots_allow'] ) || (int) ( $b['probe_status'] ?? 0 ) >= 400 || 0 === (int) ( $b['probe_status'] ?? 0 ) ) ) {
+				$add_item(
+					array(
+						'category_key'       => 'url_not_crawled',
+						'category_label'     => 'URL không được AI truy cập',
+						'direction'          => 'Kiểm tra crawler và technical SEO',
+						'priority'           => 'P1',
+						'title'              => '[GEO] Bot ' . $b['bot'] . ' bị chặn truy cập website',
+						'target_url'         => $fallback_url,
+						'target_query'       => '',
+						'evidence'           => 'robots.txt: ' . ( $b['robots_allow'] ? 'Allow' : 'Disallow' ) . ' | HTTP Probe: ' . ( $b['probe_status'] ?? 0 ) . '.',
+						'cause'              => 'robots.txt hoặc WAF/Cloudflare đang chặn AI Search bot (' . $b['bot'] . ').',
+						'solution'           => 'Cập nhật robots.txt cho phép ' . $b['bot'] . ' và mở whitelist trên Firewall/Cloudflare.',
+						'expected_kpi'       => 'HTTP Probe = 200 và xuất hiện lượt crawl trong Bot Logs.',
+						'measurement_method' => 'Kiểm tra lại Phase 4 Ma trận Bot.',
+					)
+				);
+			}
+		}
+		foreach ( array_slice( is_array( $crawl_rep['uncrawled_important_urls'] ?? null ) ? $crawl_rep['uncrawled_important_urls'] : array(), 0, 5 ) as $uu ) {
+			$add_item(
+				array(
+					'category_key'       => 'url_not_crawled',
+					'category_label'     => 'URL không được AI truy cập',
+					'direction'          => 'Kiểm tra crawler và technical SEO',
+					'priority'           => 'P2',
+					'title'              => '[GEO] URL quan trọng chưa được AI Search Bot crawl: ' . $uu['path'],
+					'target_url'         => $uu['url'],
+					'target_query'       => '',
+					'evidence'           => 'Impressions: ' . number_format_i18n( (int) $uu['impressions'] ) . ' | Sessions: ' . number_format_i18n( (int) $uu['sessions'] ) . ' nhưng 0 lượt OAI-SearchBot/PerplexityBot trong 30 ngày.',
+					'cause'              => 'URL thiếu liên kết nội bộ từ trang chủ/llms.txt hoặc chưa được AI Search bot phát hiện.',
+					'solution'           => 'Thêm URL này vào /llms.txt, tăng internal link từ trang trụ cột và kiểm tra Technical Readiness (HTTP 200, Canonical, SSR).',
+					'expected_kpi'       => 'Ghi nhận ít nhất 1 lượt crawl từ OAI-SearchBot hoặc PerplexityBot.',
+					'measurement_method' => 'Theo dõi Nhật ký Bot thực tế (Phase 4).',
+				)
+			);
+		}
+
+		// 6. AI referral traffic thấp (from GA4 AI Referral).
+		$ai_sessions = 0;
+		$ai_events   = 0;
+		if ( is_array( $ai_ref ) ) {
+			foreach ( $ai_ref as $ar ) {
+				$ai_sessions += (int) ( $ar['sessions'] ?? 0 );
+				$ai_events   += (int) ( $ar['key_events'] ?? 0 );
+			}
+		}
+		if ( $ai_sessions < 20 || ( $ai_sessions > 0 && 0 === $ai_events ) ) {
+			$add_item(
+				array(
+					'category_key'       => 'low_ai_traffic',
+					'category_label'     => 'AI referral traffic thấp',
+					'direction'          => 'Phân tích nguồn giới thiệu và khả năng chuyển đổi',
+					'priority'           => 'P3',
+					'title'              => 0 === $ai_events && $ai_sessions > 0
+						? '[GEO] Traffic từ AI chưa tạo chuyển đổi (0 Key Events)'
+						: '[GEO] Lượng truy cập từ AI Referral còn thấp (' . $ai_sessions . ' sessions)',
+					'target_url'         => $fallback_url,
+					'target_query'       => '',
+					'evidence'           => "GA4 ({$days} ngày): {$ai_sessions} AI Referral Sessions, {$ai_events} Key Events.",
+					'cause'              => $ai_sessions < 20
+						? 'Website chưa xuất hiện nhiều trong câu trả lời có link của ChatGPT/Perplexity hoặc thiếu các trang so sánh/bảng giá thu hút click.'
+						: 'Người dùng từ AI vào trang nhưng chưa thấy CTA đặt tour/WhatsApp/bảng giá nổi bật để chuyển đổi.',
+					'solution'           => 'Tối ưu CTA đầu trang cho các landing page nhận traffic AI và đẩy mạnh trích dẫn ở các prompt có ý định đặt tour (Transactional).',
+					'expected_kpi'       => 'Tăng AI Referral Sessions >= 30% và đạt tỷ lệ chuyển đổi >= 2% từ nguồn AI.',
+					'measurement_method' => 'Theo dõi thẻ GA4 AI Referral trong Tab 08.',
+				)
+			);
+		}
+
+		// Sync all generated Phase 5 tasks into Tab 04 Action Plan if requested.
+		if ( $sync_actions && ! empty( $items ) ) {
+			$existing = SWA_DB::get_actions( $site_id );
+			$seen     = array();
+			foreach ( $existing as $ex ) {
+				$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = true;
+			}
+			foreach ( $items as $task ) {
+				$k = md5( strtolower( $task['priority'] . '|' . $task['title'] ) );
+				if ( isset( $seen[ $k ] ) ) {
+					continue;
+				}
+				$seen[ $k ] = true;
+				SWA_DB::save_action(
+					array(
+						'site_id'            => $site_id,
+						'priority'           => $task['priority'],
+						'status'             => 'todo',
+						'title'              => $task['title'],
+						'evidence'           => $task['evidence'],
+						'target_url'         => $task['target_url'],
+						'target_query'       => $task['target_query'],
+						'cause'              => $task['cause'],
+						'solution'           => $task['solution'],
+						'expected_kpi'       => $task['expected_kpi'],
+						'measurement_method' => $task['measurement_method'],
+					)
+				);
+			}
+		}
+
+		return array(
+			'generated_at' => current_time( 'mysql' ),
+			'total'        => count( $items ),
+			'counts'       => $counts,
+			'items'        => $items,
+		);
+	}
+
+	/**
+	 * Match a prompt string to the most relevant tracked URL by keyword overlap.
+	 */
+	private static function match_prompt_to_url( string $prompt, array $links, string $fallback_url ): string {
+		$tokens = preg_split( '/[\s,.;:!?\/\-_]+/u', mb_strtolower( $prompt ) );
+		$tokens = array_values(
+			array_filter(
+				is_array( $tokens ) ? $tokens : array(),
+				static fn( $t ) => mb_strlen( $t ) >= 3
+			)
+		);
+		if ( empty( $tokens ) || empty( $links ) ) {
+			return $fallback_url;
+		}
+
+		$best_url   = $fallback_url;
+		$best_score = 0;
+		foreach ( $links as $lk ) {
+			$hay = mb_strtolower( (string) $lk->path . ' ' . (string) $lk->label );
+			$sc  = 0;
+			foreach ( $tokens as $tk ) {
+				if ( false !== mb_strpos( $hay, $tk ) ) {
+					++$sc;
+				}
+			}
+			if ( $sc > $best_score ) {
+				$best_score = $sc;
+				$best_url   = (string) $lk->url;
+			}
+		}
+		return $best_url;
+	}
 }

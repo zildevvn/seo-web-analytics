@@ -93,6 +93,7 @@
 			renderTechnicalTab(data.technical_audit || {}, data.annotations || []);
 			renderGeoTab(data.ai_referral || [], data.geo_audit || {}, data.geo_prompts || [], data.geo_visibility || {});
 			renderGeoPhase4(data.geo_phase4_audit || {}, data.geo_crawl_report || {});
+			renderGeoPhase5(data.geo_phase5 || {});
 		}).fail(() => {
 			showNotice(swaAdmin.i18n.errorGeneric, 'error');
 		});
@@ -1711,6 +1712,93 @@
 		$(this).addClass('is-active');
 		currentP4LogFilter = $(this).data('filter') || 'all';
 		renderPhase4LogsTable();
+	});
+
+	// GEO Phase 5: AI Search Opportunity & Action Plan
+	let cachedPhase5 = {};
+	let currentP5Filter = 'ALL';
+
+	const renderGeoPhase5Table = () => {
+		const items = cachedPhase5.items || [];
+		const filtered = currentP5Filter === 'ALL'
+			? items
+			: items.filter((it) => it.category_key === currentP5Filter);
+
+		const $tbody = $('#swa-geo-p5-tbody');
+		if (!filtered.length) {
+			$tbody.html('<tr><td colspan="7">Chưa có vấn đề GEO nào thuộc nhóm này (hoặc hãy chạy Phase 1–4 trước để tổng hợp dữ liệu).</td></tr>');
+			return;
+		}
+
+		$tbody.html(filtered.map((it) => {
+			const pr = it.priority || 'P2';
+			const pCls = pr === 'P1' ? 'swa-status-bad' : (pr === 'P2' ? 'swa-status-warn' : '');
+			const urlCell = it.target_url
+				? `<a href="${escHtml(it.target_url)}" target="_blank" rel="noopener">${escHtml(it.target_url)}</a>`
+				: '—';
+			return `<tr>
+				<td><span class="swa-pill ${pCls}"><strong>${escHtml(pr)}</strong></span></td>
+				<td>
+					<div style="font-weight:700;font-size:12px;color:var(--swa-color-fg);">${escHtml(it.category_label || '')}</div>
+					<div style="font-size:11.5px;color:#0f766e;margin-top:2px;">→ ${escHtml(it.direction || '')}</div>
+				</td>
+				<td style="word-break:break-all;font-family:var(--swa-font-mono);font-size:11.5px;">${urlCell}</td>
+				<td style="font-size:12px;">${it.target_query ? escHtml(it.target_query) : '<span style="color:var(--swa-color-muted);">—</span>'}</td>
+				<td style="font-size:11.5px;color:#334155;">${escHtml(it.evidence || '')}</td>
+				<td style="font-size:11.5px;">
+					<div><strong>Nguyên nhân:</strong> ${escHtml(it.cause || '')}</div>
+					<div style="margin-top:4px;color:#1d4ed8;"><strong>Xử lý:</strong> ${escHtml(it.solution || '')}</div>
+				</td>
+				<td style="font-size:11.5px;">${escHtml(it.expected_kpi || '')}</td>
+			</tr>`;
+		}).join(''));
+	};
+
+	const renderGeoPhase5 = (p5 = {}) => {
+		cachedPhase5 = p5 || {};
+		const counts = p5.counts || {};
+		const total = Number(p5.total || 0);
+		if (p5.generated_at) {
+			$('#swa-geo-p5-time').text(`Tổng hợp gần nhất: ${p5.generated_at} (${total} cơ hội GEO trên 7 nhóm vấn đề)`);
+		}
+
+		$('#swa-geo-p5-pills .swa-pill').each(function () {
+			const key = $(this).data('p5');
+			const cnt = key === 'ALL' ? total : Number(counts[key] || 0);
+			$(this).find('.count').text(cnt);
+		});
+
+		renderGeoPhase5Table();
+	};
+
+	$(document).on('click', '#swa-geo-p5-pills .swa-pill', function () {
+		$('#swa-geo-p5-pills .swa-pill').removeClass('is-active');
+		$(this).addClass('is-active');
+		currentP5Filter = $(this).data('p5') || 'ALL';
+		renderGeoPhase5Table();
+	});
+
+	$('#swa-run-geo-p5-btn').on('click', function () {
+		const $btn = $(this);
+		$btn.prop('disabled', true).find('span').text('Đang đồng bộ...');
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_run_geo_phase5',
+			nonce: swaAdmin.nonce,
+			site_id: $('#swa-site-filter').val() || 0,
+			days: $('#swa-range-filter').val() || 30
+		}).done((res) => {
+			if (res.success) {
+				renderGeoPhase5(res.data || {});
+				showNotice(`Đã tổng hợp ${res.data?.total || 0} nhiệm vụ GEO Phase 5 và đồng bộ sang Tab 04 Action Plan!`, 'success');
+				loadDashboard();
+			} else {
+				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+			}
+		}).fail(() => {
+			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).always(() => {
+			$btn.prop('disabled', false).find('span').text('Tổng hợp & Đồng bộ Tab 04 Action Plan');
+		});
 	});
 
 	let currentGeoOptUrl = '';

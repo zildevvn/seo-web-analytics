@@ -36,6 +36,7 @@ class SWA_Admin {
 		add_action( 'wp_ajax_swa_optimize_geo_url', array( __CLASS__, 'ajax_optimize_geo_url' ) );
 		add_action( 'wp_ajax_swa_run_geo_phase4_audit', array( __CLASS__, 'ajax_run_geo_phase4_audit' ) );
 		add_action( 'wp_ajax_swa_import_bot_logs', array( __CLASS__, 'ajax_import_bot_logs' ) );
+		add_action( 'wp_ajax_swa_run_geo_phase5', array( __CLASS__, 'ajax_run_geo_phase5' ) );
 	}
 
 	/**
@@ -791,6 +792,7 @@ class SWA_Admin {
 				</div>
 
 				<?php self::render_geo_phase4_section(); ?>
+				<?php self::render_geo_phase5_section(); ?>
 			</div>
 
 			<?php endif; ?>
@@ -1313,6 +1315,7 @@ class SWA_Admin {
 				</div>
 
 				<?php self::render_geo_phase4_section(); ?>
+				<?php self::render_geo_phase5_section(); ?>
 			</div>
 
 			<?php endif; ?>
@@ -1849,6 +1852,7 @@ class SWA_Admin {
 		$geo_visibility   = array();
 		$geo_phase4_audit = array();
 		$geo_crawl_report = array();
+		$geo_phase5       = array();
 		if ( ! empty( $behavior_sites ) ) {
 			$first_sid = (int) $behavior_sites[0];
 			$raw_t     = get_post_meta( $first_sid, '_swa_technical_audit', true );
@@ -1877,6 +1881,7 @@ class SWA_Admin {
 				$geo_phase4_audit = $dec_p4;
 			}
 			$geo_crawl_report = SWA_GEO::get_crawl_report( $first_sid, $days );
+			$geo_phase5       = SWA_GEO::build_phase5_opportunities( $first_sid, $days, false );
 		}
 
 		$ai_ref_agg = array();
@@ -1966,6 +1971,7 @@ class SWA_Admin {
 				'geo_visibility'      => $geo_visibility,
 				'geo_phase4_audit'    => $geo_phase4_audit,
 				'geo_crawl_report'    => $geo_crawl_report,
+				'geo_phase5'          => $geo_phase5,
 			)
 		);
 	}
@@ -2582,5 +2588,86 @@ class SWA_Admin {
 				'report' => $report,
 			)
 		);
+	}
+
+	/**
+	 * Render GEO Phase 5 UI section inside Tab 08.
+	 */
+	private static function render_geo_phase5_section(): void {
+		?>
+		<!-- GEO PHASE 5: AI SEARCH OPPORTUNITY & ACTION PLAN -->
+		<div class="swa-card" style="margin-top:18px;" id="swa-geo-phase5-card">
+			<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+				<div>
+					<h3><?php esc_html_e( 'GEO Phase 5 — AI Search Opportunity & Action Plan', 'seo-web-analytics' ); ?></h3>
+					<p class="swa-subtitle" id="swa-geo-p5-time"><?php esc_html_e( 'Tổng hợp dữ liệu từ Phase 1–4 & GA4 AI Referral thành 7 nhóm nhiệm vụ cụ thể (có URL, Prompt, Bằng chứng, Nguyên nhân, Ưu tiên & KPI) và đồng bộ sang Tab 04.', 'seo-web-analytics' ); ?></p>
+				</div>
+				<button type="button" id="swa-run-geo-p5-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+					<span><?php esc_html_e( 'Tổng hợp & Đồng bộ Tab 04 Action Plan', 'seo-web-analytics' ); ?></span>
+				</button>
+			</div>
+
+			<div class="swa-group-pills" id="swa-geo-p5-pills" style="margin-bottom:14px;">
+				<button type="button" class="swa-pill is-active" data-p5="ALL">Tất cả <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="brand_missing">Brand không xuất hiện <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="not_cited">Không được trích dẫn <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="competitor_ahead">Đối thủ vượt trội <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="inaccurate_ai">AI thông tin sai <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="url_not_crawled">URL chưa được crawl <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="low_info_gain">Thiếu Info Gain <span class="count">0</span></button>
+				<button type="button" class="swa-pill" data-p5="low_ai_traffic">AI Traffic thấp <span class="count">0</span></button>
+			</div>
+
+			<div class="swa-table-responsive">
+				<table class="swa-lp-table">
+					<thead>
+						<tr>
+							<th style="width:64px;"><?php esc_html_e( 'Ưu tiên', 'seo-web-analytics' ); ?></th>
+							<th style="width:17%;"><?php esc_html_e( 'Vấn đề & Hướng xử lý', 'seo-web-analytics' ); ?></th>
+							<th style="width:16%;"><?php esc_html_e( 'URL mục tiêu', 'seo-web-analytics' ); ?></th>
+							<th style="width:14%;"><?php esc_html_e( 'Prompt liên quan', 'seo-web-analytics' ); ?></th>
+							<th style="width:18%;"><?php esc_html_e( 'Bằng chứng', 'seo-web-analytics' ); ?></th>
+							<th style="width:20%;"><?php esc_html_e( 'Nguyên nhân & Giải pháp', 'seo-web-analytics' ); ?></th>
+							<th style="width:14%;"><?php esc_html_e( 'KPI theo dõi', 'seo-web-analytics' ); ?></th>
+						</tr>
+					</thead>
+					<tbody id="swa-geo-p5-tbody">
+						<tr><td colspan="7"><?php esc_html_e( 'Đang tổng hợp cơ hội GEO...', 'seo-web-analytics' ); ?></td></tr>
+					</tbody>
+				</table>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * AJAX: Aggregate GEO Phase 5 opportunities & sync tasks into Tab 04 Action Plan.
+	 */
+	public static function ajax_run_geo_phase5(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có website nào được chọn.', 'seo-web-analytics' ) ) );
+		}
+
+		$days = isset( $_POST['days'] ) ? absint( $_POST['days'] ) : 30;
+		$res  = SWA_GEO::build_phase5_opportunities( $site_id, $days > 0 ? $days : 30, true );
+
+		wp_send_json_success( $res );
 	}
 }
