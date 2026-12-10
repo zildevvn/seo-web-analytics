@@ -723,7 +723,9 @@ class SWA_GEO {
 
 		$prompt = "You are an expert GEO (Generative Engine Optimization) & SEO strategist.\n"
 			. "Evaluate and optimize the webpage below across 8 GEO criteria, with SPECIAL FOCUS on Information Gain (unique, first-hand, non-generic insights).\n"
-			. "Write all feedback and generated content in the SAME language as the webpage content.\n"
+			. "IMPORTANT LANGUAGE RULES:\n"
+			. "- Write ALL `criteria_scores` notes (`note`) and `information_gain_ideas` in VIETNAMESE (concise, clear, actionable).\n"
+			. "- Write `suggested_title`, `suggested_h2`, `direct_answer`, `summary_table_html`, `faq_items`, and `faq_schema_json` in the SAME language as the webpage content.\n"
 			. "URL: {$url}\n"
 			. "Current Title: {$title}\n"
 			. 'Top GSC Queries: ' . ( ! empty( $top_queries ) ? implode( ', ', $top_queries ) : 'N/A' ) . "\n"

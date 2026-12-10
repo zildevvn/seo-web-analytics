@@ -1735,19 +1735,19 @@
 			const faqsText = (d.faq_items || []).map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n\n');
 			const cs = d.criteria_scores || {};
 			const criteriaList = [
-				{ key: 'information_gain', label: 'Information Gain (Ưu tiên)', highlight: true },
-				{ key: 'answer_readiness', label: 'Answer Readiness' },
-				{ key: 'topical_coverage', label: 'Topical Coverage' },
-				{ key: 'expertise', label: 'Expertise (Kinh nghiệm thực tế)' },
-				{ key: 'entity_clarity', label: 'Entity Clarity' },
-				{ key: 'factual_accuracy', label: 'Factual Accuracy' },
-				{ key: 'source_attribution', label: 'Source Attribution' },
-				{ key: 'content_structure', label: 'Content Structure' }
+				{ key: 'information_gain', label: 'Giá trị thông tin độc đáo (Ưu tiên)', highlight: true },
+				{ key: 'answer_readiness', label: 'Mức độ trả lời trực tiếp' },
+				{ key: 'topical_coverage', label: 'Độ bao phủ chủ đề' },
+				{ key: 'expertise', label: 'Kinh nghiệm & Chuyên môn thực tế' },
+				{ key: 'entity_clarity', label: 'Độ rõ ràng thực thể (Thương hiệu/Địa điểm)' },
+				{ key: 'factual_accuracy', label: 'Độ chính xác & Cập nhật thông tin' },
+				{ key: 'source_attribution', label: 'Nguồn tham khảo đáng tin cậy' },
+				{ key: 'content_structure', label: 'Cấu trúc nội dung dễ trích xuất' }
 			];
 
 			const scoresHtml = Object.keys(cs).length ? `
 				<div style="margin-bottom:14px;padding:12px;border:1px solid var(--swa-color-border);border-radius:8px;background:var(--swa-color-bg);">
-					<div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--swa-color-fg);">Đánh giá 8 tiêu chí GEO Content Quality (0–100)</div>
+					<div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--swa-color-fg);">Đánh giá 8 tiêu chí chất lượng nội dung GEO (0–100)</div>
 					<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
 						${criteriaList.map((c) => {
 							const item = cs[c.key] || {};
@@ -1772,19 +1772,19 @@
 				<div style="margin-bottom:12px;">
 					<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
 						<label style="margin:0;">${label}</label>
-						<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="${id}" style="height:24px;padding:0 8px;font-size:11px;">Copy</button>
+						<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="${id}" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
 					</div>
 					<textarea id="${id}" rows="${rows}" readonly style="font-family:var(--swa-font-mono);font-size:12px;"></textarea>
 				</div>
 			`;
 			$('#swa-geo-opt-body').html(
 				scoresHtml +
-				(igIdeas ? block('Điểm nhấn Information Gain cần bổ sung (Thông tin độc đáo / Thực tế)', 'geo-opt-ig', '', 4) : '') +
-				block('1. Gợi ý SEO Title & H2 (Conversational)', 'geo-opt-title', '', 2) +
-				block('2. Đoạn Direct Answer (40–60 từ — dán ngay đầu bài)', 'geo-opt-direct', '', 3) +
+				(igIdeas ? block('Điểm nhấn thông tin độc đáo cần bổ sung (Thông tin thực tế / Khác biệt)', 'geo-opt-ig', '', 4) : '') +
+				block('1. Gợi ý Tiêu đề SEO & Thẻ H2 (Dạng câu hỏi tự nhiên)', 'geo-opt-title', '', 2) +
+				block('2. Đoạn trả lời trực tiếp (40–60 từ — dán ngay đầu bài)', 'geo-opt-direct', '', 3) +
 				block('3. Bảng tóm tắt / Danh sách HTML (cho AI dễ trích xuất)', 'geo-opt-table', '', 5) +
 				block('4. Bộ câu hỏi FAQ (Hỏi–Đáp)', 'geo-opt-faq', '', 5) +
-				block('5. Code FAQPage JSON-LD Schema', 'geo-opt-schema', '', 5)
+				block('5. Mã Schema FAQPage (JSON-LD)', 'geo-opt-schema', '', 5)
 			);
 			if (igIdeas) $('#geo-opt-ig').val(`- ${igIdeas}`);
 			$('#geo-opt-title').val(`Title: ${d.suggested_title || ''}\nH2: ${d.suggested_h2 || ''}`);
