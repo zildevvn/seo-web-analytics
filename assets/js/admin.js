@@ -7,6 +7,7 @@
 	let cachedQueries = [];
 	let cachedActions = [];
 	let activeGroup = 'ALL';
+	let activeUrlHealthFilter = 'ALL';
 	let activeBucket = 'ALL';
 	let activeIntent = 'ALL';
 	let activePriority = 'ALL';
@@ -77,6 +78,7 @@
 			renderOverviewChart(data.trend || []);
 			renderGroupDistribution(data.group_counts || {});
 			cachedLandingPages = data.landing_pages || [];
+			renderUrlHealthKPIs(cachedLandingPages);
 			updateGroupCounts(data.group_counts || {});
 			renderLandingPagesTable();
 			cachedQueries = data.queries || [];
@@ -126,6 +128,90 @@
 
 		$('#swa-gsc-kpis').html(buildHtml(gscCards));
 		$('#swa-ga4-kpis').html(buildHtml(ga4Cards));
+	};
+
+	const isUrlHealthMatch = (row, key) => {
+		const pos = Number(row.position || 0);
+		const prevPos = Number(row.prev_position || 0);
+		const clicksDiff = Number(row.clicks_diff || 0);
+		if (key === 'top10') return pos > 0 && pos <= 10;
+		if (key === 'out_top10') return prevPos > 0 && prevPos <= 10 && (pos > 10 || pos === 0);
+		if (key === 'growing') return clicksDiff > 0;
+		if (key === 'declining') return clicksDiff < 0;
+		return true;
+	};
+
+	const renderUrlHealthKPIs = (pages = []) => {
+		let top10 = 0;
+		let prevTop10 = 0;
+		let outTop10 = 0;
+		let growing = 0;
+		let declining = 0;
+		const total = pages.length;
+
+		pages.forEach((row) => {
+			const pos = Number(row.position || 0);
+			const prevPos = Number(row.prev_position || 0);
+			const clicksDiff = Number(row.clicks_diff || 0);
+			if (pos > 0 && pos <= 10) top10++;
+			if (prevPos > 0 && prevPos <= 10) prevTop10++;
+			if (prevPos > 0 && prevPos <= 10 && (pos > 10 || pos === 0)) outTop10++;
+			if (clicksDiff > 0) growing++;
+			if (clicksDiff < 0) declining++;
+		});
+
+		const top10Diff = top10 - prevTop10;
+		const top10DeltaHtml = top10Diff > 0
+			? `<span class="swa-delta-up">+${fmtNum(top10Diff)} URL vs kỳ trước</span>`
+			: (top10Diff < 0
+				? `<span class="swa-delta-down">${fmtNum(top10Diff)} URL vs kỳ trước</span>`
+				: `<span class="swa-delta-flat">0 URL vs kỳ trước</span>`);
+
+		const cards = [
+			{
+				key: 'top10',
+				title: 'URL nằm trong Top 10',
+				value: fmtNum(top10),
+				delta: top10DeltaHtml,
+				icon: svgIcons.position,
+				tone: 'emerald'
+			},
+			{
+				key: 'out_top10',
+				title: 'URL vừa Out Top 10',
+				value: fmtNum(outTop10),
+				delta: `<span class="${outTop10 > 0 ? 'swa-delta-down' : 'swa-delta-flat'}">Từ Top 1–10 rớt xuống &gt;10 so cùng kỳ</span>`,
+				icon: svgIcons.position,
+				tone: 'amber'
+			},
+			{
+				key: 'growing',
+				title: 'URL đang tăng (Clicks)',
+				value: fmtNum(growing),
+				delta: `<span class="swa-delta-up">${total > 0 ? Math.round((growing / total) * 100) : 0}% tổng số URL theo dõi</span>`,
+				icon: svgIcons.clicks,
+				tone: 'emerald'
+			},
+			{
+				key: 'declining',
+				title: 'URL đang giảm (Clicks)',
+				value: fmtNum(declining),
+				delta: `<span class="${declining > 0 ? 'swa-delta-down' : 'swa-delta-flat'}">${total > 0 ? Math.round((declining / total) * 100) : 0}% tổng số URL theo dõi</span>`,
+				icon: svgIcons.clicks,
+				tone: 'amber'
+			}
+		];
+
+		$('#swa-url-health-kpis').html(cards.map((c) => `
+			<div class="swa-kpi-card swa-url-health-card ${activeUrlHealthFilter === c.key ? 'is-active' : ''}" data-url-health="${c.key}" style="cursor:pointer;${activeUrlHealthFilter === c.key ? 'border-color:var(--swa-color-primary);box-shadow:0 0 0 2px rgba(37,99,235,0.15);' : ''}">
+				<div class="swa-kpi-top">
+					<span class="swa-kpi-title">${c.title}</span>
+					<span class="swa-kpi-icon ${c.tone ? 'swa-kpi-icon--' + c.tone : ''}" aria-hidden="true">${c.icon}</span>
+				</div>
+				<div class="swa-kpi-value">${c.value}</div>
+				<div class="swa-kpi-delta">${c.delta}</div>
+			</div>
+		`).join(''));
 	};
 
 	const renderGroupDistribution = (counts) => {
@@ -231,6 +317,7 @@
 		const query = ($('#swa-url-search').val() || '').toLowerCase().trim();
 		const filtered = cachedLandingPages.filter((row) => {
 			if (activeGroup !== 'ALL' && row.group_code !== activeGroup) return false;
+			if (activeUrlHealthFilter !== 'ALL' && !isUrlHealthMatch(row, activeUrlHealthFilter)) return false;
 			if (query && !row.url.toLowerCase().includes(query) && !row.path.toLowerCase().includes(query)) return false;
 			return true;
 		});
@@ -1058,6 +1145,38 @@
 		$('#swa-group-pills .swa-pill').removeClass('is-active');
 		$(this).addClass('is-active');
 		activeGroup = $(this).data('group');
+		activeUrlHealthFilter = 'ALL';
+		$('#swa-url-health-filter-badge').hide();
+		renderUrlHealthKPIs(cachedLandingPages);
+		renderLandingPagesTable();
+	});
+
+	$(document).on('click', '.swa-url-health-card', function () {
+		const key = $(this).data('url-health') || 'ALL';
+		activeUrlHealthFilter = (activeUrlHealthFilter === key) ? 'ALL' : key;
+		activeGroup = 'ALL';
+		$('#swa-group-pills .swa-pill').removeClass('is-active').first().addClass('is-active');
+
+		const labels = {
+			top10: 'Đang lọc: URL Top 10 (Bấm để bỏ)',
+			out_top10: 'Đang lọc: URL vừa Out Top 10 (Bấm để bỏ)',
+			growing: 'Đang lọc: URL đang tăng Clicks (Bấm để bỏ)',
+			declining: 'Đang lọc: URL đang giảm Clicks (Bấm để bỏ)'
+		};
+		if (activeUrlHealthFilter === 'ALL') {
+			$('#swa-url-health-filter-badge').hide();
+		} else {
+			$('#swa-url-health-filter-badge').text(labels[activeUrlHealthFilter] || 'Đang lọc (Bấm để bỏ)').show();
+			document.getElementById('swa-lp-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		}
+		renderUrlHealthKPIs(cachedLandingPages);
+		renderLandingPagesTable();
+	});
+
+	$(document).on('click', '#swa-url-health-filter-badge', function () {
+		activeUrlHealthFilter = 'ALL';
+		$(this).hide();
+		renderUrlHealthKPIs(cachedLandingPages);
 		renderLandingPagesTable();
 	});
 

@@ -285,53 +285,47 @@ class SWA_Admin {
 					</svg>
 					<span><?php esc_html_e( '01. Executive Overview', 'seo-web-analytics' ); ?></span>
 				</button>
-				<button type="button" class="swa-tab" data-tab="landing-pages" role="tab" aria-selected="false">
-					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/>
-					</svg>
-					<span><?php esc_html_e( '02. Landing Page Performance (Nhóm A–E)', 'seo-web-analytics' ); ?></span>
-				</button>
 				<button type="button" class="swa-tab" data-tab="queries" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
 					</svg>
-					<span><?php esc_html_e( '03. Search Query Intelligence', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '02. Search Query Intelligence', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="opportunities" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>
 					</svg>
-					<span><?php esc_html_e( '04. SEO Opportunities', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '03. SEO Opportunities', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="actions" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
 					</svg>
-					<span><?php esc_html_e( '05. SEO Action Plan (P1–P4)', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '04. SEO Action Plan (P1–P4)', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="behavior" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
 					</svg>
-					<span><?php esc_html_e( '06. Hành vi & Chuyển đổi (GA4)', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '05. Hành vi & Chuyển đổi (GA4)', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="content" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
 					</svg>
-					<span><?php esc_html_e( '07. Content & Topical Authority', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '06. Content & Topical Authority', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="technical" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
 					</svg>
-					<span><?php esc_html_e( '08. Technical SEO & Nhật ký', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '07. Technical SEO & Nhật ký', 'seo-web-analytics' ); ?></span>
 				</button>
 				<button type="button" class="swa-tab" data-tab="geo" role="tab" aria-selected="false">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
 					</svg>
-					<span><?php esc_html_e( '09. AI Search & GEO', 'seo-web-analytics' ); ?></span>
+					<span><?php esc_html_e( '08. AI Search & GEO', 'seo-web-analytics' ); ?></span>
 				</button>
 			</div>
 
@@ -342,6 +336,12 @@ class SWA_Admin {
 					<span class="swa-period-badge" id="swa-period-label"></span>
 				</div>
 				<div class="swa-kpi-grid" id="swa-gsc-kpis"></div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( 'Biến động Thứ hạng & Hiệu suất URL (So cùng kỳ · Bấm để lọc bảng bên dưới)', 'seo-web-analytics' ); ?></h3>
+					<span class="swa-period-badge" id="swa-url-health-filter-badge" style="display:none;cursor:pointer;" title="<?php esc_attr_e( 'Bấm để bỏ lọc', 'seo-web-analytics' ); ?>"></span>
+				</div>
+				<div class="swa-kpi-grid" id="swa-url-health-kpis"></div>
 
 				<div class="swa-section-head">
 					<h3 class="swa-section-label"><?php esc_html_e( 'Tầng 2 & 3 — Google Analytics 4 (User Quality & Business Impact)', 'seo-web-analytics' ); ?></h3>
@@ -365,11 +365,12 @@ class SWA_Admin {
 						<div id="swa-group-distribution" class="swa-dist-list"></div>
 					</div>
 				</div>
-			</div>
 
-			<!-- TAB 2: LANDING PAGE PERFORMANCE -->
-			<div id="swa-tab-landing-pages" class="swa-tab-panel" role="tabpanel">
-				<div class="swa-card">
+				<!-- LANDING PAGE PERFORMANCE (MERGED INTO TAB 01) -->
+				<div class="swa-card" style="margin-top:18px;" id="swa-lp-section">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'Landing Page Performance (Nhóm A–E)', 'seo-web-analytics' ); ?></h3>
+					</div>
 					<div class="swa-lp-toolbar">
 						<div class="swa-group-pills" id="swa-group-pills">
 							<button type="button" class="swa-pill is-active" data-group="ALL">Tất cả <span class="count">0</span></button>
@@ -1504,6 +1505,7 @@ class SWA_Admin {
 				'impressions_diff'  => $impressions - $prev_impressions,
 				'ctr'               => $impressions > 0 ? round( ( $clicks / $impressions ) * 100, 2 ) : 0.0,
 				'position'          => $curr_position,
+				'prev_position'     => $prev_position,
 				'position_diff'     => ( $curr_position > 0 && $prev_position > 0 ) ? round( $prev_position - $curr_position, 1 ) : 0.0,
 				'sessions'          => $sessions,
 				'sessions_delta'    => SWA_Sync::pct_change( $sessions, $prev_sessions ),
