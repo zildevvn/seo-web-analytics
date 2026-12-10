@@ -1,0 +1,1501 @@
+<?php
+/**
+ * AI Search & GEO Intelligence Analyzer (Phase 1):
+ * - AI Crawlability (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, CCBot)
+ * - /llms.txt Readiness Check
+ * - GEO Content Optimization Score (0-100) per URL + Auto-push GEO Action Tasks
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class SWA_GEO {
+
+	/**
+	 * Run GEO Audit in batches (e.g. 10 URLs per AJAX call) to scan 100% of tracked URLs without timeout.
+	 */
+	public static function audit_site_batch( int $site_id, int $offset = 0, int $batch_size = 10 ): array {
+		$links = SWA_DB::get_site_links( $site_id );
+		$total = count( $links );
+
+		if ( 0 === $offset ) {
+			$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+			$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+			if ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'http' ) ) {
+				$domain_url = $gsc_site_url;
+			} elseif ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'sc-domain:' ) ) {
+				$domain_url = 'https://' . substr( $gsc_site_url, 10 );
+			}
+			$base = rtrim( $domain_url, '/' );
+
+			$result = array(
+				'audited_at' => current_time( 'mysql' ),
+				'avg_score'  => 0,
+				'ai_bots'    => '' !== $base ? self::check_ai_bots( $base ) : array(),
+				'llms_txt'   => '' !== $base ? self::check_llms_txt( $base ) : array( 'status' => 0, 'exists' => false, 'length' => 0 ),
+				'urls'       => array(),
+			);
+		} else {
+			$raw    = get_post_meta( $site_id, '_swa_geo_audit', true );
+			$result = is_string( $raw ) ? json_decode( $raw, true ) : array();
+			if ( ! is_array( $result ) ) {
+				$result = array( 'urls' => array() );
+			}
+		}
+
+		$slice = array_slice( $links, $offset, $batch_size );
+		foreach ( $slice as $link ) {
+			$result['urls'][] = self::audit_url_geo( (string) $link->url, (string) $link->path );
+		}
+
+		$score_sum = 0;
+		foreach ( $result['urls'] as $u ) {
+			$score_sum += (int) ( $u['geo_score'] ?? 0 );
+		}
+		$result['avg_score']  = ! empty( $result['urls'] ) ? (int) round( $score_sum / count( $result['urls'] ) ) : 0;
+		$result['audited_at'] = current_time( 'mysql' );
+
+		update_post_meta( $site_id, '_swa_geo_audit', wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+
+		$processed = min( $total, $offset + count( $slice ) );
+		$done      = ( $processed >= $total ) || empty( $slice );
+
+		if ( $done ) {
+			self::sync_geo_actions( $site_id, $result );
+		}
+
+		return array(
+			'processed' => $processed,
+			'total'     => $total,
+			'done'      => $done,
+			'avg_score' => $result['avg_score'],
+		);
+	}
+
+	/**
+	 * GEO Phase 2: Check AI Search Visibility, Citations & Brand Authority for target prompts.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_visibility_check( int $site_id, array $prompts ) {
+		$gemini_key     = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		$perplexity_key = trim( (string) get_option( 'swa_perplexity_api_key', '' ) );
+
+		if ( '' === $gemini_key && '' === $perplexity_key ) {
+			return new WP_Error( 'swa_no_ai_key', __( 'Vui lòng nhập Gemini API Key (hoặc Perplexity API Key) trong SEO Analytics → Settings.', 'seo-web-analytics' ) );
+		}
+
+		$clean_prompts = array_values( array_filter( array_map( 'trim', $prompts ) ) );
+		$clean_prompts = array_slice( $clean_prompts, 0, 15 ); // Safety cap per run.
+		update_post_meta( $site_id, '_swa_geo_prompts', wp_slash( wp_json_encode( $clean_prompts, JSON_UNESCAPED_UNICODE ) ) );
+
+		if ( empty( $clean_prompts ) ) {
+			return new WP_Error( 'swa_no_prompts', __( 'Vui lòng nhập ít nhất 1 Prompt mục tiêu.', 'seo-web-analytics' ) );
+		}
+
+		$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+		$brand_kws    = SWA_Sync::get_brand_keywords( $site_id, $gsc_site_url );
+		$our_host     = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $domain_url ?: $gsc_site_url, PHP_URL_HOST ) ) );
+
+		$results        = array();
+		$mention_count  = 0;
+		$cited_count    = 0;
+		$domain_tally   = array();
+
+		foreach ( $clean_prompts as $prompt ) {
+			$engine_res = '' !== $gemini_key
+				? self::query_gemini_grounded( $gemini_key, $prompt )
+				: self::query_perplexity( $perplexity_key, $prompt );
+
+			if ( is_wp_error( $engine_res ) ) {
+				$results[] = array(
+					'prompt'          => $prompt,
+					'engine'          => '' !== $gemini_key ? 'Gemini' : 'Perplexity',
+					'error'           => $engine_res->get_error_message(),
+					'brand_mentioned' => false,
+					'domain_cited'    => false,
+					'citations'       => array(),
+					'excerpt'         => '',
+				);
+				continue;
+			}
+
+			$text_lower      = mb_strtolower( $engine_res['text'] );
+			$brand_mentioned = false;
+			foreach ( $brand_kws as $kw ) {
+				if ( '' !== $kw && false !== mb_strpos( $text_lower, $kw ) ) {
+					$brand_mentioned = true;
+					break;
+				}
+			}
+			if ( ! $brand_mentioned && '' !== $our_host && false !== strpos( $text_lower, $our_host ) ) {
+				$brand_mentioned = true;
+			}
+
+			$domain_cited = false;
+			foreach ( $engine_res['citations'] as $cit ) {
+				$c_host = strtolower( preg_replace( '/^www\./i', '', (string) ( $cit['domain'] ?? wp_parse_url( $cit['url'] ?? '', PHP_URL_HOST ) ) ) );
+				if ( '' !== $c_host ) {
+					$domain_tally[ $c_host ] = ( $domain_tally[ $c_host ] ?? 0 ) + 1;
+					if ( '' !== $our_host && false !== strpos( $c_host, $our_host ) ) {
+						$domain_cited = true;
+					}
+				}
+			}
+
+			if ( $brand_mentioned ) {
+				$mention_count++;
+			}
+			if ( $domain_cited ) {
+				$cited_count++;
+			}
+
+			$results[] = array(
+				'prompt'          => $prompt,
+				'engine'          => $engine_res['engine'],
+				'brand_mentioned' => $brand_mentioned,
+				'domain_cited'    => $domain_cited,
+				'citations'       => array_slice( $engine_res['citations'], 0, 8 ),
+				'excerpt'         => mb_substr( wp_strip_all_tags( $engine_res['text'] ), 0, 240 ),
+			);
+		}
+
+		arsort( $domain_tally );
+		$top_domains = array();
+		foreach ( array_slice( $domain_tally, 0, 15, true ) as $dom => $cnt ) {
+			$top_domains[] = array(
+				'domain' => $dom,
+				'count'  => $cnt,
+				'is_us'  => ( '' !== $our_host && false !== strpos( $dom, $our_host ) ),
+			);
+		}
+
+		$total        = count( $clean_prompts );
+		$mention_rate = $total > 0 ? round( ( $mention_count / $total ) * 100, 1 ) : 0.0;
+		$cited_rate   = $total > 0 ? round( ( $cited_count / $total ) * 100, 1 ) : 0.0;
+
+		$payload = array(
+			'checked_at'   => current_time( 'mysql' ),
+			'total'        => $total,
+			'mention_rate' => $mention_rate,
+			'cited_rate'   => $cited_rate,
+			'top_domains'  => $top_domains,
+			'results'      => $results,
+		);
+
+		update_post_meta( $site_id, '_swa_geo_visibility', wp_slash( wp_json_encode( $payload, JSON_UNESCAPED_UNICODE ) ) );
+		self::sync_visibility_actions( $site_id, $payload );
+		return $payload;
+	}
+
+	/**
+	 * Auto-push missed AI Prompt Citation opportunities into Tab 05 Action Plan.
+	 */
+	private static function sync_visibility_actions( int $site_id, array $payload ): void {
+		$existing = SWA_DB::get_actions( $site_id );
+		$seen     = array();
+		foreach ( $existing as $ex ) {
+			$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['target_query'] . '|' . $ex['title'] ) ) ] = true;
+		}
+
+		$created = 0;
+		foreach ( $payload['results'] ?? array() as $r ) {
+			if ( ! empty( $r['error'] ) || ! empty( $r['domain_cited'] ) ) {
+				continue;
+			}
+			if ( $created >= 5 ) {
+				break;
+			}
+			$prompt = (string) $r['prompt'];
+			$title  = "AI Search Opportunity: Chiếm trích dẫn '{$prompt}'";
+			$k      = md5( strtolower( 'P2|' . $prompt . '|' . $title ) );
+			if ( isset( $seen[ $k ] ) ) {
+				continue;
+			}
+			$seen[ $k ] = true;
+
+			$comp_domains = array();
+			foreach ( array_slice( $r['citations'] ?? array(), 0, 3 ) as $cit ) {
+				if ( ! empty( $cit['domain'] ) ) {
+					$comp_domains[] = $cit['domain'];
+				}
+			}
+			$comp_str = ! empty( $comp_domains ) ? implode( ', ', array_unique( $comp_domains ) ) : 'Chưa rõ nguồn';
+
+			SWA_DB::save_action(
+				array(
+					'site_id'            => $site_id,
+					'priority'           => 'P2',
+					'status'             => 'todo',
+					'title'              => $title,
+					'evidence'           => 'Brand Mention: ' . ( ! empty( $r['brand_mentioned'] ) ? 'Có' : 'Không' ) . " | Domain Cited: Chưa. Đối thủ được trích dẫn: {$comp_str}.",
+					'target_url'         => '',
+					'target_query'       => $prompt,
+					'cause'              => 'Nội dung website chưa có đoạn trả lời trực diện, bảng/list dữ liệu hoặc Entity Schema khớp với truy vấn AI này.',
+					'solution'           => "Tạo hoặc cập nhật trang trả lời trực diện cho '{$prompt}' (40–60 từ ở đoạn đầu), bổ sung bảng giá/lịch trình, FAQPage Schema và thêm URL vào file /llms.txt.",
+					'expected_kpi'       => 'Thương hiệu được AI nhắc tên và trích dẫn link nguồn khi kiểm tra lại.',
+					'measurement_method' => "Chạy lại 'Kiểm tra AI Visibility' trên Tab 09 sau 14–28 ngày.",
+				)
+			);
+			$created++;
+		}
+	}
+
+	/**
+	 * Generate a clean /llms.txt Markdown template for the site using its top tracked URLs.
+	 */
+	public static function generate_llms_txt( int $site_id ): string {
+		$site_title = get_the_title( $site_id ) ?: 'Website';
+		$domain_url = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+		$links      = SWA_DB::get_site_links( $site_id );
+
+		$lines = array(
+			"# {$site_title}",
+			'',
+			'> Official website and curated travel/service resources' . ( $domain_url ? " ({$domain_url})" : '' ) . '.',
+			'',
+			'## Key Pages & Services',
+		);
+
+		foreach ( array_slice( $links, 0, 25 ) as $link ) {
+			$label   = '/' === $link->path ? 'Homepage' : trim( str_replace( array( '-', '/' ), array( ' ', ' / ' ), $link->path ) );
+			$lines[] = "- [{$label}]({$link->url})";
+		}
+
+		return implode( "\n", $lines ) . "\n";
+	}
+
+	/**
+	 * Call Google Gemini API with Google Search Grounding enabled.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function query_gemini_grounded( string $api_key, string $prompt ) {
+		$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $api_key );
+
+		$resp = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 25,
+				'headers' => array( 'Content-Type' => 'application/json' ),
+				'body'    => wp_json_encode(
+					array(
+						'contents' => array(
+							array(
+								'parts' => array(
+									array( 'text' => $prompt ),
+								),
+							),
+						),
+						'tools'    => array(
+							array( 'google_search' => new stdClass() ),
+						),
+					)
+				),
+			)
+		);
+
+		if ( is_wp_error( $resp ) ) {
+			return $resp;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $resp );
+		$body = json_decode( wp_remote_retrieve_body( $resp ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? "Gemini HTTP {$code}";
+			return new WP_Error( 'swa_gemini_err', $msg );
+		}
+
+		$cand      = $body['candidates'][0] ?? array();
+		$text      = (string) ( $cand['content']['parts'][0]['text'] ?? '' );
+		$chunks    = $cand['groundingMetadata']['groundingChunks'] ?? array();
+		$citations = array();
+
+		foreach ( $chunks as $ch ) {
+			if ( ! empty( $ch['web']['uri'] ) ) {
+				$citations[] = array(
+					'url'    => (string) $ch['web']['uri'],
+					'title'  => (string) ( $ch['web']['title'] ?? '' ),
+					'domain' => (string) ( $ch['web']['title'] ?? wp_parse_url( (string) $ch['web']['uri'], PHP_URL_HOST ) ),
+				);
+			}
+		}
+
+		return array(
+			'engine'    => 'Gemini (Search Grounded)',
+			'text'      => $text,
+			'citations' => $citations,
+		);
+	}
+
+	/**
+	 * Call Perplexity Sonar API for real-time cited answers.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function query_perplexity( string $api_key, string $prompt ) {
+		$resp = wp_remote_post(
+			'https://api.perplexity.ai/chat/completions',
+			array(
+				'timeout' => 25,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $api_key,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode(
+					array(
+						'model'    => 'sonar',
+						'messages' => array(
+							array( 'role' => 'user', 'content' => $prompt ),
+						),
+					)
+				),
+			)
+		);
+
+		if ( is_wp_error( $resp ) ) {
+			return $resp;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $resp );
+		$body = json_decode( wp_remote_retrieve_body( $resp ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? "Perplexity HTTP {$code}";
+			return new WP_Error( 'swa_pplx_err', $msg );
+		}
+
+		$text      = (string) ( $body['choices'][0]['message']['content'] ?? '' );
+		$citations = array();
+		foreach ( $body['citations'] ?? array() as $url ) {
+			$citations[] = array(
+				'url'    => (string) $url,
+				'title'  => (string) wp_parse_url( (string) $url, PHP_URL_HOST ),
+				'domain' => (string) wp_parse_url( (string) $url, PHP_URL_HOST ),
+			);
+		}
+
+		return array(
+			'engine'    => 'Perplexity Sonar',
+			'text'      => $text,
+			'citations' => $citations,
+		);
+	}
+
+	/**
+	 * Run full GEO Audit for a site_id and cache in post meta.
+	 */
+	public static function audit_site( int $site_id, int $url_limit = 15 ): array {
+		$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+
+		if ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'http' ) ) {
+			$domain_url = $gsc_site_url;
+		} elseif ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'sc-domain:' ) ) {
+			$domain_url = 'https://' . substr( $gsc_site_url, 10 );
+		}
+		$base = rtrim( $domain_url, '/' );
+
+		$ai_bots  = '' !== $base ? self::check_ai_bots( $base ) : array();
+		$llms_txt = '' !== $base ? self::check_llms_txt( $base ) : array( 'status' => 0, 'exists' => false, 'preview' => '' );
+
+		$links     = SWA_DB::get_site_links( $site_id );
+		$slice     = array_slice( $links, 0, $url_limit );
+		$url_items = array();
+		$score_sum = 0;
+
+		foreach ( $slice as $link ) {
+			$item        = self::audit_url_geo( (string) $link->url, (string) $link->path );
+			$url_items[] = $item;
+			$score_sum  += (int) $item['geo_score'];
+		}
+
+		$avg_score = ! empty( $url_items ) ? (int) round( $score_sum / count( $url_items ) ) : 0;
+
+		$result = array(
+			'audited_at' => current_time( 'mysql' ),
+			'avg_score'  => $avg_score,
+			'ai_bots'    => $ai_bots,
+			'llms_txt'   => $llms_txt,
+			'urls'       => $url_items,
+		);
+
+		update_post_meta( $site_id, '_swa_geo_audit', wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+		self::sync_geo_actions( $site_id, $result );
+
+		return $result;
+	}
+
+	/**
+	 * Check robots.txt rules for major AI Search & LLM crawlers.
+	 */
+	private static function check_ai_bots( string $base ): array {
+		$bots = array(
+			'GPTBot'          => 'OpenAI / ChatGPT Training & Search',
+			'OAI-SearchBot'   => 'ChatGPT Search (Real-time Citations)',
+			'ClaudeBot'       => 'Anthropic Claude',
+			'PerplexityBot'   => 'Perplexity AI Answer Engine',
+			'Google-Extended' => 'Google Gemini / AI Overviews Grounding',
+			'CCBot'           => 'Common Crawl (LLM Training Corpus)',
+		);
+
+		$resp = wp_remote_get( $base . '/robots.txt', array( 'timeout' => 8, 'sslverify' => false ) );
+		$body = ( ! is_wp_error( $resp ) && 200 === (int) wp_remote_retrieve_response_code( $resp ) )
+			? (string) wp_remote_retrieve_body( $resp )
+			: '';
+
+		// Parse User-agent blocks simply.
+		$blocks   = array();
+		$curr_ua  = '';
+		foreach ( preg_split( '/\r\n|\r|\n/', $body ) as $line ) {
+			$line = trim( preg_replace( '/#.*$/', '', $line ) );
+			if ( '' === $line ) {
+				continue;
+			}
+			if ( preg_match( '/^User-agent:\s*(.+)$/i', $line, $m ) ) {
+				$curr_ua = strtolower( trim( $m[1] ) );
+			} elseif ( '' !== $curr_ua && preg_match( '/^(Disallow|Allow):\s*(.*)$/i', $line, $m ) ) {
+				$blocks[ $curr_ua ][] = array(
+					'rule' => strtolower( $m[1] ),
+					'path' => trim( $m[2] ),
+				);
+			}
+		}
+
+		$out = array();
+		foreach ( $bots as $bot_name => $desc ) {
+			$ua_key  = strtolower( $bot_name );
+			$rules   = $blocks[ $ua_key ] ?? ( $blocks['*'] ?? array() );
+			$allowed = true;
+
+			foreach ( $rules as $r ) {
+				if ( 'disallow' === $r['rule'] && '/' === $r['path'] ) {
+					$allowed = false;
+				}
+				if ( 'allow' === $r['rule'] && '/' === $r['path'] ) {
+					$allowed = true;
+				}
+			}
+
+			$out[] = array(
+				'bot'     => $bot_name,
+				'desc'    => $desc,
+				'allowed' => $allowed,
+				'source'  => isset( $blocks[ $ua_key ] ) ? 'Quy tắc riêng' : ( isset( $blocks['*'] ) ? 'Theo User-agent: *' : 'Mặc định Cho phép' ),
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Check /llms.txt presence and content.
+	 */
+	private static function check_llms_txt( string $base ): array {
+		$url  = $base . '/llms.txt';
+		$resp = wp_remote_get( $url, array( 'timeout' => 8, 'sslverify' => false ) );
+		if ( is_wp_error( $resp ) ) {
+			return array( 'url' => $url, 'status' => 0, 'exists' => false, 'length' => 0 );
+		}
+		$status = (int) wp_remote_retrieve_response_code( $resp );
+		$body   = trim( (string) wp_remote_retrieve_body( $resp ) );
+		$exists = ( 200 === $status && '' !== $body && false === stripos( $body, '<html' ) );
+
+		return array(
+			'url'    => $url,
+			'status' => $status,
+			'exists' => $exists,
+			'length' => mb_strlen( $body ),
+		);
+	}
+
+	/**
+	 * Score a URL's GEO (Generative Engine Optimization) readiness (0-100).
+	 */
+	private static function audit_url_geo( string $url, string $path ): array {
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 10,
+				'redirection' => 4,
+				'sslverify'   => false,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+				),
+			)
+		);
+
+		if ( is_wp_error( $resp ) ) {
+			return array(
+				'url'        => $url,
+				'path'       => $path,
+				'geo_score'  => 0,
+				'has_lists'  => false,
+				'has_table'  => false,
+				'has_faq'    => false,
+				'has_entity' => false,
+				'has_facts'  => false,
+				'issues'     => array( 'Không thể kết nối URL' ),
+				'fixes'      => array(),
+			);
+		}
+
+		$html = (string) wp_remote_retrieve_body( $resp );
+
+		$list_count = preg_match_all( '/<(ul|ol)\b[^>]*>/i', $html );
+		$has_lists  = $list_count >= 2;
+		$has_table  = false !== stripos( $html, '<table' );
+		$has_faq    = ( false !== stripos( $html, 'FAQPage' ) ) || ( preg_match( '/<h[23][^>]*>[^<]*\?[^<]*<\/h[23]>/i', $html ) );
+		$h_count    = preg_match_all( '/<h[23]\b[^>]*>/i', $html );
+		$has_entity = (bool) preg_match( '/(Organization|LocalBusiness|TouristAttraction|Product|Trip|Article|BlogPosting)/i', $html );
+
+		// Strip tags to check factual signals (numbers, prices, durations, percentages).
+		$plain     = wp_strip_all_tags( (string) preg_replace( '/<(script|style)\b[^>]*>.*?<\/\1>/is', ' ', $html ) );
+		$fact_hits = preg_match_all( '/(\$|₫|VND|USD|\d+\s*(hours?|days?|mins?|km|%))/i', $plain );
+		$has_facts = $fact_hits >= 3;
+
+		$score  = 0;
+		$issues = array();
+		$fixes  = array();
+
+		if ( $has_lists || $has_table ) {
+			$score += 25;
+		} else {
+			$issues[] = 'Thiếu List/Bảng so sánh';
+			$fixes[]  = 'Bổ sung bảng so sánh giá/lịch trình (<table>) hoặc danh sách gạch đầu dòng (<ul>) để AI dễ trích xuất.';
+		}
+
+		if ( $has_faq ) {
+			$score += 25;
+		} else {
+			$issues[] = 'Thiếu cấu trúc FAQ / Hỏi-Đáp';
+			$fixes[]  = 'Thêm mục FAQ (câu hỏi có dấu ?) kèm FAQPage Schema để AI Answer Engine trích dẫn trực tiếp.';
+		}
+
+		if ( $h_count >= 3 ) {
+			$score += 20;
+		} else {
+			$issues[] = 'Ít Heading H2/H3 (<3)';
+			$fixes[]  = 'Chia bài viết thành các mục H2/H3 dạng câu trả lời trực diện (40–60 từ ngay dưới tiêu đề).';
+		}
+
+		if ( $has_facts ) {
+			$score += 15;
+		} else {
+			$issues[] = 'Thiếu số liệu / giá / thời lượng cụ thể';
+			$fixes[]  = 'Bổ sung số liệu thực tế (giá vé, thời gian di chuyển, khoảng cách, đánh giá) để tăng độ tin cậy với LLM.';
+		}
+
+		if ( $has_entity ) {
+			$score += 15;
+		} else {
+			$issues[] = 'Thiếu Entity Schema';
+			$fixes[]  = 'Gắn Schema Organization / Product / Article để AI nhận diện rõ thực thể (Entity) thương hiệu.';
+		}
+
+		return array(
+			'url'        => $url,
+			'path'       => $path,
+			'geo_score'  => $score,
+			'has_lists'  => $has_lists,
+			'has_table'  => $has_table,
+			'has_faq'    => $has_faq,
+			'has_entity' => $has_entity,
+			'has_facts'  => $has_facts,
+			'issues'     => $issues,
+			'fixes'      => $fixes,
+		);
+	}
+
+	/**
+	 * Auto-push top GEO readiness gaps into Tab 05 Action Plan.
+	 */
+	private static function sync_geo_actions( int $site_id, array $result ): void {
+		$existing = SWA_DB::get_actions( $site_id );
+		$seen     = array();
+		foreach ( $existing as $ex ) {
+			$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = true;
+		}
+
+		$push = static function ( array $task ) use ( $site_id, &$seen ): void {
+			$k = md5( strtolower( $task['priority'] . '|' . $task['title'] ) );
+			if ( isset( $seen[ $k ] ) ) {
+				return;
+			}
+			$seen[ $k ]      = true;
+			$task['site_id'] = $site_id;
+			$task['status']  = 'todo';
+			SWA_DB::save_action( $task );
+		};
+
+		if ( empty( $result['llms_txt']['exists'] ) && ! empty( $result['llms_txt']['url'] ) ) {
+			$push(
+				array(
+					'priority'           => 'P3',
+					'title'              => 'Tạo file /llms.txt chuẩn AI Search',
+					'evidence'           => 'Kiểm tra ' . $result['llms_txt']['url'] . ' trả về HTTP ' . ( $result['llms_txt']['status'] ?? 404 ) . '.',
+					'target_url'         => $result['llms_txt']['url'],
+					'target_query'       => '',
+					'cause'              => 'Website chưa có file /llms.txt giúp ChatGPT, Claude, Perplexity đọc nhanh danh sách dịch vụ & trang trụ cột.',
+					'solution'           => 'Tạo file llms.txt tại thư mục gốc public (chứa giới thiệu ngắn thương hiệu, danh sách URL Tour/Dịch vụ chính và thông tin liên hệ).',
+					'expected_kpi'       => 'Truy cập /llms.txt trả về HTTP 200 với định dạng Markdown sạch.',
+					'measurement_method' => 'Quét lại Tab 09 để xác nhận /llms.txt Đạt chuẩn và theo dõi AI Referral Sessions.',
+				)
+			);
+		}
+
+		$geo_count = 0;
+		foreach ( $result['urls'] ?? array() as $u ) {
+			if ( (int) $u['geo_score'] < 60 && $geo_count < 3 ) {
+				$push(
+					array(
+						'priority'           => 'P2',
+						'title'              => 'Tối ưu nội dung chuẩn GEO cho AI: ' . $u['path'],
+						'evidence'           => 'GEO Score: ' . $u['geo_score'] . '/100. Thiếu: ' . implode( ', ', $u['issues'] ),
+						'target_url'         => $u['url'],
+						'target_query'       => '',
+						'cause'              => 'Nội dung thiếu cấu trúc dữ liệu (bảng/danh sách/FAQ/số liệu) khiến AI khó trích xuất làm câu trả lời.',
+						'solution'           => implode( ' ', $u['fixes'] ),
+						'expected_kpi'       => 'Nâng GEO Score lên >= 80/100 và tăng lượt truy cập từ AI Referral.',
+						'measurement_method' => 'Quét lại Tab 09 và theo dõi AI Referral Sessions (ChatGPT/Perplexity) sau 28 ngày.',
+					)
+				);
+				$geo_count++;
+			}
+		}
+	}
+
+	/**
+	 * GEO Phase 3: Generate AI-optimized GEO blocks (Direct Answer, Table/List HTML, FAQ + Schema, Title/H2) for a URL.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function optimize_url_content( int $site_id, string $url, bool $force_refresh = false ) {
+		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		if ( '' === $gemini_key ) {
+			return new WP_Error( 'swa_no_gemini', __( 'Vui lòng nhập Google Gemini API Key trong SEO Analytics → Settings.', 'seo-web-analytics' ) );
+		}
+
+		$cache_key = '_swa_geo_opt_' . md5( strtolower( $url ) );
+		if ( ! $force_refresh ) {
+			$cached = get_post_meta( $site_id, $cache_key, true );
+			$dec    = is_string( $cached ) ? json_decode( $cached, true ) : array();
+			if ( is_array( $dec ) && ! empty( $dec['direct_answer'] ) ) {
+				return $dec;
+			}
+		}
+
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 10,
+				'redirection' => 4,
+				'sslverify'   => false,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+				),
+			)
+		);
+
+		$title     = '';
+		$body_text = '';
+		if ( ! is_wp_error( $resp ) ) {
+			$html = (string) wp_remote_retrieve_body( $resp );
+			if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $m ) ) {
+				$title = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+			}
+			$clean     = preg_replace( '/<(script|style|noscript|svg|header|footer|nav)\b[^>]*>.*?<\/\1>/is', ' ', $html );
+			$body_text = mb_substr( preg_replace( '/\s+/u', ' ', trim( wp_strip_all_tags( (string) $clean ) ) ), 0, 2200 );
+		}
+
+		$norm_p      = SWA_Sync::normalize_path( $url );
+		$raw_queries = SWA_DB::get_site_queries( $site_id, 28 );
+		$top_queries = array();
+		foreach ( $raw_queries as $qr ) {
+			if ( SWA_Sync::normalize_path( (string) $qr['page_url'] ) === $norm_p ) {
+				$top_queries[] = $qr['query'];
+				if ( count( $top_queries ) >= 5 ) {
+					break;
+				}
+			}
+		}
+
+		$prompt = "You are an expert GEO (Generative Engine Optimization) & SEO strategist.\n"
+			. "Evaluate and optimize the webpage below across 8 GEO criteria, with SPECIAL FOCUS on Information Gain (unique, first-hand, non-generic insights).\n"
+			. "Write all feedback and generated content in the SAME language as the webpage content.\n"
+			. "URL: {$url}\n"
+			. "Current Title: {$title}\n"
+			. 'Top GSC Queries: ' . ( ! empty( $top_queries ) ? implode( ', ', $top_queries ) : 'N/A' ) . "\n"
+			. "Page Content Excerpt:\n{$body_text}\n\n"
+			. "Return ONLY a valid JSON object with these exact keys:\n"
+			. "{\n"
+			. "  \"criteria_scores\": {\n"
+			. "    \"answer_readiness\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"topical_coverage\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"information_gain\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"expertise\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"entity_clarity\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"factual_accuracy\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"source_attribution\": {\"score\": 0, \"note\": \"...\"},\n"
+			. "    \"content_structure\": {\"score\": 0, \"note\": \"...\"}\n"
+			. "  },\n"
+			. "  \"information_gain_ideas\": [\"Unique first-hand tip/data point #1 missing from generic articles\", \"Unique tip #2\", \"Unique tip #3\"],\n"
+			. "  \"suggested_title\": \"Optimized SEO/GEO Title\",\n"
+			. "  \"suggested_h2\": \"2-3 conversational question H2 headings separated by |\",\n"
+			. "  \"direct_answer\": \"A 40-60 word factual, direct-answer summary paragraph ideal for AI Overviews & ChatGPT citations\",\n"
+			. "  \"summary_table_html\": \"Clean HTML <table> or <ul> summarizing key facts/prices/highlights extracted from the page\",\n"
+			. "  \"faq_items\": [{\"question\": \"...\", \"answer\": \"...\"}],\n"
+			. "  \"faq_schema_json\": \"Complete <script type=\\\"application/ld+json\\\">...</script> FAQPage schema\"\n"
+			. '}';
+
+		$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
+		$api_resp = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 30,
+				'headers' => array( 'Content-Type' => 'application/json' ),
+				'body'    => wp_json_encode(
+					array(
+						'contents'         => array(
+							array(
+								'parts' => array(
+									array( 'text' => $prompt ),
+								),
+							),
+						),
+						'generationConfig' => array(
+							'responseMimeType' => 'application/json',
+						),
+					)
+				),
+			)
+		);
+
+		if ( is_wp_error( $api_resp ) ) {
+			return $api_resp;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $api_resp );
+		$body = json_decode( wp_remote_retrieve_body( $api_resp ), true );
+		if ( 200 !== $code ) {
+			return new WP_Error( 'swa_gemini_opt_err', $body['error']['message'] ?? "Gemini HTTP {$code}" );
+		}
+
+		$raw_text = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
+		$parsed   = json_decode( $raw_text, true );
+		if ( ! is_array( $parsed ) || empty( $parsed['direct_answer'] ) ) {
+			return new WP_Error( 'swa_gemini_parse_err', __( 'AI trả về định dạng chưa hợp lệ, vui lòng thử lại.', 'seo-web-analytics' ) );
+		}
+
+		$parsed['url']          = $url;
+		$parsed['generated_at'] = current_time( 'mysql' );
+		update_post_meta( $site_id, $cache_key, wp_slash( wp_json_encode( $parsed, JSON_UNESCAPED_UNICODE ) ) );
+
+		return $parsed;
+	}
+
+	/**
+	 * =========================================================================
+	 * GEO PHASE 4: AI CRAWLABILITY, BOT TELEMETRY & TECHNICAL READINESS
+	 * =========================================================================
+	 */
+
+	/**
+	 * Return tracked bots ordered from most specific to least specific UA token.
+	 */
+	public static function get_tracked_bots(): array {
+		return array(
+			'OAI-SearchBot'    => array(
+				'group'       => 'ai_search',
+				'group_label' => 'AI Search & Citation',
+				'purpose'     => 'ChatGPT Search (Tìm kiếm & Trích dẫn thời gian thực)',
+				'ua_probe'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
+			),
+			'PerplexityBot'    => array(
+				'group'       => 'ai_search',
+				'group_label' => 'AI Search & Citation',
+				'purpose'     => 'Perplexity AI (Tìm kiếm & Trích dẫn nguồn)',
+				'ua_probe'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot',
+			),
+			'Claude-SearchBot' => array(
+				'group'       => 'ai_search',
+				'group_label' => 'AI Search & Citation',
+				'purpose'     => 'Anthropic Claude Search (Tìm kiếm thời gian thực)',
+				'ua_probe'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; Claude-SearchBot/1.0; +https://www.anthropic.com',
+			),
+			'Google-Extended'  => array(
+				'group'       => 'ai_training',
+				'group_label' => 'AI Model Training',
+				'purpose'     => 'Google Gemini Model Training & Grounding Control',
+				'ua_probe'    => 'Google-Extended/1.0',
+			),
+			'Googlebot'        => array(
+				'group'       => 'traditional_search',
+				'group_label' => 'Traditional Search',
+				'purpose'     => 'Google Search & AI Overviews Indexer',
+				'ua_probe'    => 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+			),
+			'Bingbot'          => array(
+				'group'       => 'traditional_search',
+				'group_label' => 'Traditional Search',
+				'purpose'     => 'Bing Search & Microsoft Copilot Indexer',
+				'ua_probe'    => 'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
+			),
+			'GPTBot'           => array(
+				'group'       => 'ai_training',
+				'group_label' => 'AI Model Training',
+				'purpose'     => 'OpenAI Model Training (Thu thập dữ liệu huấn luyện LLM)',
+				'ua_probe'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.0; +https://openai.com/gptbot',
+			),
+			'ClaudeBot'        => array(
+				'group'       => 'ai_training',
+				'group_label' => 'AI Model Training',
+				'purpose'     => 'Anthropic Claude Training Crawler',
+				'ua_probe'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ClaudeBot/1.0; +https://www.anthropic.com',
+			),
+			'CCBot'            => array(
+				'group'       => 'ai_training',
+				'group_label' => 'AI Model Training',
+				'purpose'     => 'Common Crawl (Kho dữ liệu huấn luyện LLM)',
+				'ua_probe'    => 'CCBot/2.0 (https://commoncrawl.org/faq/)',
+			),
+		);
+	}
+
+	/**
+	 * Match a User-Agent string against tracked bots.
+	 */
+	public static function match_bot_user_agent( string $ua ): ?array {
+		if ( '' === $ua ) {
+			return null;
+		}
+		foreach ( self::get_tracked_bots() as $bot_name => $meta ) {
+			if ( false !== stripos( $ua, $bot_name ) ) {
+				return array(
+					'bot_name'  => $bot_name,
+					'bot_group' => $meta['group'],
+				);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Register lightweight frontend shutdown hook to log real bot visits in WordPress.
+	 */
+	public static function init_bot_logger(): void {
+		add_action( 'shutdown', array( __CLASS__, 'capture_bot_visit' ), 20 );
+	}
+
+	/**
+	 * Capture real AI & Search bot visits on frontend requests (zero DB overhead for human traffic).
+	 */
+	public static function capture_bot_visit(): void {
+		if ( is_admin() || wp_doing_ajax() || wp_doing_cron() ) {
+			return;
+		}
+
+		$ua = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		if ( '' === $ua ) {
+			return;
+		}
+
+		$matched = self::match_bot_user_agent( $ua );
+		if ( null === $matched ) {
+			return;
+		}
+
+		$req_uri = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( (string) $_SERVER['REQUEST_URI'] ) : '/';
+		$path    = (string) wp_parse_url( $req_uri, PHP_URL_PATH );
+		if ( '' === $path ) {
+			$path = '/';
+		}
+
+		// Skip internal APIs and static assets.
+		if ( 0 === strpos( $path, '/wp-json/' ) || 0 === strpos( $path, '/wp-admin/' ) || false !== strpos( $path, 'wp-login.php' ) ) {
+			return;
+		}
+		if ( preg_match( '/\.(css|js|png|jpe?g|gif|webp|svg|woff2?|ttf|ico|map)$/i', $path ) ) {
+			return;
+		}
+
+		$status  = http_response_code();
+		$status  = ( false === $status || $status <= 0 ) ? 200 : (int) $status;
+		$host    = isset( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		$scheme  = is_ssl() ? 'https' : 'http';
+		$full    = $scheme . '://' . $host . $path;
+		$site_id = self::resolve_site_id_by_host( $host );
+
+		SWA_DB::insert_bot_log(
+			array(
+				'site_id'     => $site_id,
+				'bot_name'    => $matched['bot_name'],
+				'bot_group'   => $matched['bot_group'],
+				'url_path'    => $path,
+				'full_url'    => $full,
+				'http_status' => $status,
+				'user_agent'  => $ua,
+				'source'      => 'wp_hook',
+				'crawled_at'  => current_time( 'mysql' ),
+			)
+		);
+	}
+
+	/**
+	 * Resolve swa_site post ID matching a hostname (cached 1h).
+	 */
+	private static function resolve_site_id_by_host( string $host ): int {
+		$host = strtolower( preg_replace( '/^www\./i', '', $host ) );
+		if ( '' === $host ) {
+			return 0;
+		}
+
+		$map = get_transient( 'swa_host_site_map' );
+		if ( ! is_array( $map ) ) {
+			$map   = array();
+			$sites = get_posts(
+				array(
+					'post_type'      => 'swa_site',
+					'post_status'    => 'publish',
+					'posts_per_page' => 50,
+					'fields'         => 'ids',
+				)
+			);
+			foreach ( $sites as $sid ) {
+				$domain = (string) get_post_meta( $sid, '_swa_domain_url', true );
+				$h      = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $domain, PHP_URL_HOST ) ) );
+				if ( '' !== $h ) {
+					$map[ $h ] = (int) $sid;
+				}
+			}
+			set_transient( 'swa_host_site_map', $map, HOUR_IN_SECONDS );
+		}
+
+		return (int) ( $map[ $host ] ?? 0 );
+	}
+
+	/**
+	 * Resolve site base URL from site_id meta.
+	 */
+	private static function resolve_site_base( int $site_id ): string {
+		$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+		if ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'http' ) ) {
+			$domain_url = $gsc_site_url;
+		} elseif ( '' === $domain_url && 0 === strpos( $gsc_site_url, 'sc-domain:' ) ) {
+			$domain_url = 'https://' . substr( $gsc_site_url, 10 );
+		}
+		return rtrim( $domain_url, '/' );
+	}
+
+	/**
+	 * Import Nginx/Apache combined access log lines into wp_swa_bot_logs.
+	 */
+	public static function import_access_log( int $site_id, string $raw_log ): array {
+		$base         = self::resolve_site_base( $site_id );
+		$lines        = preg_split( '/\r\n|\r|\n/', $raw_log );
+		$total_lines  = 0;
+		$matched_bots = 0;
+		$inserted     = 0;
+		$bot_counts   = array();
+
+		// Standard Nginx/Apache combined log regex.
+		$pattern = '/^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^\s"]+)[^"]*"\s+(\d{3})\s+\S+\s+"[^"]*"\s+"([^"]*)"/';
+
+		foreach ( $lines as $line ) {
+			$line = trim( $line );
+			if ( '' === $line ) {
+				continue;
+			}
+			++$total_lines;
+
+			if ( ! preg_match( $pattern, $line, $m ) ) {
+				continue;
+			}
+
+			$ts_raw  = $m[2];
+			$req_url = $m[4];
+			$status  = (int) $m[5];
+			$ua      = $m[6];
+
+			$matched = self::match_bot_user_agent( $ua );
+			if ( null === $matched ) {
+				continue;
+			}
+
+			$path = (string) wp_parse_url( $req_url, PHP_URL_PATH );
+			if ( '' === $path ) {
+				$path = '/';
+			}
+			if ( preg_match( '/\.(css|js|png|jpe?g|gif|webp|svg|woff2?|ttf|ico|map)$/i', $path ) ) {
+				continue;
+			}
+
+			++$matched_bots;
+			$dt = date_create_from_format( 'd/M/Y:H:i:s O', $ts_raw );
+			if ( false === $dt ) {
+				$crawled_at = current_time( 'mysql' );
+			} else {
+				$crawled_at = $dt->format( 'Y-m-d H:i:s' );
+			}
+
+			$full_url = '' !== $base ? ( $base . $path ) : $path;
+			$ok       = SWA_DB::insert_bot_log(
+				array(
+					'site_id'     => $site_id,
+					'bot_name'    => $matched['bot_name'],
+					'bot_group'   => $matched['bot_group'],
+					'url_path'    => $path,
+					'full_url'    => $full_url,
+					'http_status' => $status,
+					'user_agent'  => $ua,
+					'source'      => 'access_log',
+					'crawled_at'  => $crawled_at,
+				)
+			);
+			if ( $ok ) {
+				++$inserted;
+				$bn                = $matched['bot_name'];
+				$bot_counts[ $bn ] = ( $bot_counts[ $bn ] ?? 0 ) + 1;
+			}
+		}
+
+		return array(
+			'total_lines'  => $total_lines,
+			'matched_bots' => $matched_bots,
+			'inserted'     => $inserted,
+			'bot_counts'   => $bot_counts,
+		);
+	}
+
+	/**
+	 * Run GEO Phase 4 Crawlability & Technical Readiness Audit:
+	 * - Bot Matrix (robots.txt rules + live User-Agent HTTP probe)
+	 * - Per-URL Technical Readiness (HTTP Status, Canonical, Structured Data, Entity Info, Content Accessibility)
+	 */
+	public static function run_crawlability_audit( int $site_id ): array {
+		$base = self::resolve_site_base( $site_id );
+		if ( '' === $base ) {
+			return array( 'error' => 'Chưa cấu hình Domain URL cho website này.' );
+		}
+
+		// 1. Parse robots.txt for all tracked bots.
+		$robots_resp   = wp_remote_get( $base . '/robots.txt', array( 'timeout' => 8, 'sslverify' => false ) );
+		$robots_status = is_wp_error( $robots_resp ) ? 0 : (int) wp_remote_retrieve_response_code( $robots_resp );
+		$robots_body   = ( 200 === $robots_status ) ? (string) wp_remote_retrieve_body( $robots_resp ) : '';
+
+		$blocks  = array();
+		$curr_ua = '';
+		foreach ( preg_split( '/\r\n|\r|\n/', $robots_body ) as $line ) {
+			$line = trim( preg_replace( '/#.*$/', '', $line ) );
+			if ( '' === $line ) {
+				continue;
+			}
+			if ( preg_match( '/^User-agent:\s*(.+)$/i', $line, $m ) ) {
+				$curr_ua = strtolower( trim( $m[1] ) );
+			} elseif ( '' !== $curr_ua && preg_match( '/^(Disallow|Allow):\s*(.*)$/i', $line, $m ) ) {
+				$blocks[ $curr_ua ][] = array(
+					'rule' => strtolower( $m[1] ),
+					'path' => trim( $m[2] ),
+				);
+			}
+		}
+
+		// 2. Live User-Agent HTTP Probe per bot against homepage.
+		$bot_matrix = array();
+		foreach ( self::get_tracked_bots() as $bot_name => $meta ) {
+			$ua_key  = strtolower( $bot_name );
+			$rules   = $blocks[ $ua_key ] ?? ( $blocks['*'] ?? array() );
+			$allowed = true;
+
+			foreach ( $rules as $r ) {
+				if ( 'disallow' === $r['rule'] && '/' === $r['path'] ) {
+					$allowed = false;
+				}
+				if ( 'allow' === $r['rule'] && '/' === $r['path'] ) {
+					$allowed = true;
+				}
+			}
+
+			$probe_resp = wp_remote_head(
+				$base . '/',
+				array(
+					'timeout'     => 6,
+					'redirection' => 2,
+					'sslverify'   => false,
+					'headers'     => array( 'User-Agent' => $meta['ua_probe'] ),
+				)
+			);
+			if ( is_wp_error( $probe_resp ) ) {
+				$probe_status = 0;
+				$probe_note   = $probe_resp->get_error_message();
+			} else {
+				$probe_status = (int) wp_remote_retrieve_response_code( $probe_resp );
+				if ( 405 === $probe_status ) {
+					$get_resp     = wp_remote_get(
+						$base . '/',
+						array(
+							'timeout'     => 6,
+							'redirection' => 2,
+							'sslverify'   => false,
+							'headers'     => array( 'User-Agent' => $meta['ua_probe'] ),
+						)
+					);
+					$probe_status = is_wp_error( $get_resp ) ? 0 : (int) wp_remote_retrieve_response_code( $get_resp );
+				}
+				$probe_note = ( $probe_status >= 200 && $probe_status < 300 )
+					? 'Truy cập thực tế OK'
+					: ( 403 === $probe_status ? 'Bị Firewall / WAF chặn (403)' : "Phản hồi HTTP {$probe_status}" );
+			}
+
+			$bot_matrix[] = array(
+				'bot'          => $bot_name,
+				'group'        => $meta['group'],
+				'group_label'  => $meta['group_label'],
+				'purpose'      => $meta['purpose'],
+				'robots_allow' => $allowed,
+				'robots_src'   => isset( $blocks[ $ua_key ] ) ? 'Quy tắc riêng' : ( isset( $blocks['*'] ) ? 'Theo User-agent: *' : 'Mặc định Allow' ),
+				'probe_status' => $probe_status,
+				'probe_note'   => $probe_note,
+			);
+		}
+
+		// 3. Per-URL Technical Readiness (top 15 tracked links, ensuring homepage is included).
+		$links     = SWA_DB::get_site_links( $site_id );
+		$scan_urls = array();
+		$has_home  = false;
+		foreach ( array_slice( $links, 0, 15 ) as $lk ) {
+			if ( '/' === $lk->path ) {
+				$has_home = true;
+			}
+			$scan_urls[] = array(
+				'url'  => (string) $lk->url,
+				'path' => (string) $lk->path,
+			);
+		}
+		if ( ! $has_home ) {
+			array_unshift(
+				$scan_urls,
+				array(
+					'url'  => $base . '/',
+					'path' => '/',
+				)
+			);
+			$scan_urls = array_slice( $scan_urls, 0, 15 );
+		}
+
+		$url_checks = array();
+		foreach ( $scan_urls as $item ) {
+			$url_checks[] = self::inspect_url_technical_readiness( $item['url'], $item['path'] );
+		}
+
+		$suggested_robots = "# AI Search & Citation Bots (Khuyến nghị CHO PHÉP để xuất hiện trên ChatGPT Search, Perplexity, Google, Bing)\n"
+			. "User-agent: OAI-SearchBot\nAllow: /\n\n"
+			. "User-agent: PerplexityBot\nAllow: /\n\n"
+			. "User-agent: Claude-SearchBot\nAllow: /\n\n"
+			. "User-agent: Googlebot\nAllow: /\n\n"
+			. "User-agent: Bingbot\nAllow: /\n\n"
+			. "# AI Model Training Bots (Tùy chọn: Allow để tăng nhận diện thương hiệu, hoặc Disallow: / nếu muốn chặn training)\n"
+			. "User-agent: GPTBot\nAllow: /\n\n"
+			. "User-agent: ClaudeBot\nAllow: /\n\n"
+			. "User-agent: Google-Extended\nAllow: /\n";
+
+		$result = array(
+			'audited_at'       => current_time( 'mysql' ),
+			'robots_status'    => $robots_status,
+			'bot_matrix'       => $bot_matrix,
+			'url_checks'       => $url_checks,
+			'suggested_robots' => $suggested_robots,
+		);
+
+		update_post_meta( $site_id, '_swa_geo_phase4_audit', wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+		self::sync_phase4_actions( $site_id, $result );
+
+		return $result;
+	}
+
+	/**
+	 * Inspect a single URL for HTTP status, Canonical, Structured Data, Entity Info, and Content Accessibility.
+	 */
+	private static function inspect_url_technical_readiness( string $url, string $path ): array {
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 10,
+				'redirection' => 3,
+				'sslverify'   => false,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
+				),
+			)
+		);
+
+		if ( is_wp_error( $resp ) ) {
+			return array(
+				'url'            => $url,
+				'path'           => $path,
+				'http_status'    => 0,
+				'canonical_ok'   => false,
+				'canonical_val'  => '',
+				'schema_types'   => array(),
+				'entity_ok'      => false,
+				'entity_notes'   => 'Không kết nối được URL',
+				'accessible'     => false,
+				'word_count'     => 0,
+				'access_note'    => $resp->get_error_message(),
+				'issues'         => array( 'Lỗi kết nối: ' . $resp->get_error_message() ),
+			);
+		}
+
+		$status     = (int) wp_remote_retrieve_response_code( $resp );
+		$x_robots   = strtolower( (string) wp_remote_retrieve_header( $resp, 'x-robots-tag' ) );
+		$html       = (string) wp_remote_retrieve_body( $resp );
+		$issues     = array();
+
+		if ( $status >= 400 || 0 === $status ) {
+			$issues[] = "HTTP {$status}";
+		}
+
+		// Canonical check.
+		$canonical_val = '';
+		$canonical_ok  = false;
+		if ( preg_match( '/<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']/is', $html, $cm )
+			|| preg_match( '/<link[^>]+href=["\']([^"\']+)["\'][^>]+rel=["\']canonical["\']/is', $html, $cm ) ) {
+			$canonical_val = trim( $cm[1] );
+			$norm_target   = untrailingslashit( strtok( $url, '?' ) );
+			$norm_canon    = untrailingslashit( strtok( $canonical_val, '?' ) );
+			$canonical_ok  = ( '' !== $canonical_val && 0 === strcasecmp( $norm_target, $norm_canon ) );
+		}
+		if ( '' === $canonical_val ) {
+			$issues[] = 'Thiếu thẻ Canonical';
+		} elseif ( ! $canonical_ok ) {
+			$issues[] = 'Canonical trỏ sang URL khác';
+		}
+
+		// Structured Data & Entity Information check.
+		$schema_types = array();
+		$has_org      = false;
+		$has_contact  = false;
+		$has_same_as  = false;
+		if ( preg_match_all( '/<script[^>]+type=["\']application\/ld\+json["\'][^>]*>(.*?)<\/script>/is', $html, $sm ) ) {
+			foreach ( $sm[1] as $json_str ) {
+				$decoded = json_decode( trim( $json_str ), true );
+				if ( ! is_array( $decoded ) ) {
+					continue;
+				}
+				$json_flat = wp_json_encode( $decoded );
+				if ( preg_match_all( '/"@type"\s*:\s*"([^"]+)"/', (string) $json_flat, $tm ) ) {
+					foreach ( $tm[1] as $tp ) {
+						$schema_types[ $tp ] = true;
+						if ( in_array( $tp, array( 'Organization', 'LocalBusiness', 'TravelAgency', 'Corporation', 'Person' ), true ) ) {
+							$has_org = true;
+						}
+					}
+				}
+				if ( false !== stripos( (string) $json_flat, '"sameAs"' ) ) {
+					$has_same_as = true;
+				}
+				if ( false !== stripos( (string) $json_flat, '"telephone"' ) || false !== stripos( (string) $json_flat, '"email"' ) || false !== stripos( (string) $json_flat, '"address"' ) ) {
+					$has_contact = true;
+				}
+			}
+		}
+
+		$schema_list  = array_keys( $schema_types );
+		$entity_parts = array();
+		if ( ! $has_org ) {
+			$entity_parts[] = 'Thiếu Organization/LocalBusiness';
+		}
+		if ( ! $has_contact ) {
+			$entity_parts[] = 'Thiếu SĐT/Email/Địa chỉ trong Schema';
+		}
+		if ( ! $has_same_as ) {
+			$entity_parts[] = 'Thiếu sameAs (MXH)';
+		}
+		$entity_ok    = $has_org && $has_contact;
+		$entity_notes = empty( $entity_parts ) ? 'Nhất quán (Org + Contact + sameAs)' : implode( ', ', $entity_parts );
+		if ( empty( $schema_list ) ) {
+			$issues[] = 'Thiếu Structured Data (JSON-LD)';
+		} elseif ( ! $entity_ok ) {
+			$issues[] = 'Entity Schema chưa đủ (' . implode( ', ', $entity_parts ) . ')';
+		}
+
+		// Content Accessibility (SSR text readable without JS + no noindex).
+		$meta_robots = '';
+		if ( preg_match( '/<meta[^>]+name=["\']robots["\'][^>]+content=["\']([^"\']+)["\']/is', $html, $mm ) ) {
+			$meta_robots = strtolower( trim( $mm[1] ) );
+		}
+		$is_noindex = ( false !== strpos( $meta_robots, 'noindex' ) || false !== strpos( $x_robots, 'noindex' ) );
+
+		$clean_html = preg_replace( '/<(script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+		$plain_text = trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) $clean_html ) ) );
+		$word_count = '' === $plain_text ? 0 : count( preg_split( '/\s+/', $plain_text ) );
+
+		$accessible  = ( 200 === $status && ! $is_noindex && $word_count >= 80 );
+		$access_note = $is_noindex
+			? 'Đang gắn NOINDEX'
+			: ( $word_count < 80 ? "Nội dung SSR quá ít ({$word_count} từ — có thể cần JS)" : "Đọc tốt ({$word_count} từ SSR)" );
+
+		if ( $is_noindex ) {
+			$issues[] = 'Bị chặn bởi NOINDEX';
+		} elseif ( $word_count < 80 && 200 === $status ) {
+			$issues[] = "Nội dung SSR mỏng ({$word_count} từ)";
+		}
+
+		return array(
+			'url'           => $url,
+			'path'          => $path,
+			'http_status'   => $status,
+			'canonical_ok'  => $canonical_ok,
+			'canonical_val' => $canonical_val,
+			'schema_types'  => $schema_list,
+			'entity_ok'     => $entity_ok,
+			'entity_notes'  => $entity_notes,
+			'accessible'    => $accessible,
+			'word_count'    => $word_count,
+			'access_note'   => $access_note,
+			'issues'        => $issues,
+		);
+	}
+
+	/**
+	 * Build real bot crawl report + important uncrawled URLs.
+	 */
+	public static function get_crawl_report( int $site_id, int $days = 30 ): array {
+		global $wpdb;
+		$summary = SWA_DB::get_bot_logs_summary( $site_id, $days );
+
+		// Build set of paths crawled by AI Search bots (normalize trailing slash).
+		$ai_crawled_set = array();
+		foreach ( $summary['ai_search_paths'] as $p ) {
+			$norm                    = '/' . trim( (string) $p, '/' );
+			$ai_crawled_set[ $norm ] = true;
+		}
+		$any_crawled_set = array();
+		foreach ( $summary['any_bot_paths'] as $p ) {
+			$norm                     = '/' . trim( (string) $p, '/' );
+			$any_crawled_set[ $norm ] = true;
+		}
+
+		// Top 30 important URLs from wp_swa_links + wp_swa_metrics (last 30 days).
+		$links_table   = SWA_DB::links_table();
+		$metrics_table = SWA_DB::metrics_table();
+		$since_date    = gmdate( 'Y-m-d', time() - ( max( 1, $days ) * DAY_IN_SECONDS ) );
+
+		$top_links = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT l.id, l.url, l.path,
+					COALESCE(SUM(m.gsc_clicks), 0) AS clicks,
+					COALESCE(SUM(m.gsc_impressions), 0) AS impressions,
+					COALESCE(SUM(m.ga4_sessions), 0) AS sessions
+				FROM {$links_table} l
+				LEFT JOIN {$metrics_table} m ON m.link_id = l.id AND m.metric_date >= %s
+				WHERE l.site_id = %d AND l.status = 'active'
+				GROUP BY l.id, l.url, l.path
+				ORDER BY impressions DESC, sessions DESC, clicks DESC
+				LIMIT 30",
+				$since_date,
+				$site_id
+			),
+			ARRAY_A
+		);
+
+		$uncrawled = array();
+		if ( is_array( $top_links ) ) {
+			foreach ( $top_links as $row ) {
+				$norm = '/' . trim( (string) $row['path'], '/' );
+				if ( ! isset( $ai_crawled_set[ $norm ] ) ) {
+					$uncrawled[] = array(
+						'url'             => (string) $row['url'],
+						'path'            => (string) $row['path'],
+						'clicks'          => (int) $row['clicks'],
+						'impressions'     => (int) $row['impressions'],
+						'sessions'        => (int) $row['sessions'],
+						'any_bot_crawled' => isset( $any_crawled_set[ $norm ] ),
+					);
+				}
+			}
+		}
+
+		return array(
+			'days'                     => $days,
+			'by_bot'                   => $summary['by_bot'],
+			'url_rows'                 => $summary['url_rows'],
+			'errors'                   => $summary['errors'],
+			'uncrawled_important_urls' => $uncrawled,
+		);
+	}
+
+	/**
+	 * Push critical Phase 4 crawlability & technical readiness issues into Tab 05 Action Plan.
+	 */
+	private static function sync_phase4_actions( int $site_id, array $result ): void {
+		$existing = SWA_DB::get_actions( $site_id );
+		$seen     = array();
+		foreach ( $existing as $ex ) {
+			$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = true;
+		}
+
+		$push = static function ( array $task ) use ( $site_id, &$seen ): void {
+			$k = md5( strtolower( $task['priority'] . '|' . $task['title'] ) );
+			if ( isset( $seen[ $k ] ) ) {
+				return;
+			}
+			$seen[ $k ]      = true;
+			$task['site_id'] = $site_id;
+			$task['status']  = 'todo';
+			SWA_DB::save_action( $task );
+		};
+
+		foreach ( $result['bot_matrix'] ?? array() as $b ) {
+			if ( 'ai_search' === ( $b['group'] ?? '' ) && ( empty( $b['robots_allow'] ) || ( (int) $b['probe_status'] >= 400 || 0 === (int) $b['probe_status'] ) ) ) {
+				$push(
+					array(
+						'priority'           => 'P1',
+						'title'              => 'Mở quyền truy cập cho AI Search Bot: ' . $b['bot'],
+						'evidence'           => 'robots.txt: ' . ( $b['robots_allow'] ? 'Allow' : 'Disallow' ) . ' | HTTP Probe: ' . $b['probe_status'] . ' (' . $b['probe_note'] . ').',
+						'target_url'         => '',
+						'target_query'       => '',
+						'cause'              => $b['bot'] . ' phục vụ tìm kiếm & trích dẫn thời gian thực (khác bot huấn luyện). Nếu bị chặn ở robots.txt hoặc WAF/Cloudflare (403), website sẽ mất hiển thị trên AI Search.',
+						'solution'           => 'Cập nhật robots.txt thêm User-agent: ' . $b['bot'] . ' / Allow: / và whitelist User-Agent này trên Cloudflare/WAF nếu trả về 403.',
+						'expected_kpi'       => $b['bot'] . ' nhận HTTP 200 và xuất hiện trong Bot Crawl Logs.',
+						'measurement_method' => 'Chạy lại Phase 4 Crawlability Audit trong Tab 08.',
+					)
+				);
+			}
+		}
+
+		foreach ( $result['url_checks'] ?? array() as $u ) {
+			if ( (int) ( $u['http_status'] ?? 0 ) >= 400 || 0 === (int) ( $u['http_status'] ?? 0 ) ) {
+				$push(
+					array(
+						'priority'           => 'P1',
+						'title'              => 'Khắc phục lỗi HTTP ' . ( $u['http_status'] ?? 0 ) . ' cho AI Crawler: ' . $u['path'],
+						'evidence'           => 'Giả lập OAI-SearchBot truy cập ' . $u['url'] . ' nhận HTTP ' . ( $u['http_status'] ?? 0 ) . '.',
+						'target_url'         => $u['url'],
+						'target_query'       => '',
+						'cause'              => 'AI crawler gặp lỗi HTTP khi đọc trang quan trọng.',
+						'solution'           => 'Kiểm tra redirect, permalink hoặc rule firewall chặn bot tại URL này.',
+						'expected_kpi'       => 'URL trả về HTTP 200 ổn định cho AI Search bots.',
+						'measurement_method' => 'Quét lại Technical Readiness trong Tab 08.',
+					)
+				);
+			} elseif ( empty( $u['entity_ok'] ) ) {
+				$push(
+					array(
+						'priority'           => 'P2',
+						'title'              => 'Bổ sung Entity Schema nhất quán: ' . $u['path'],
+						'evidence'           => $u['entity_notes'] ?? 'Thiếu thông tin Entity doanh nghiệp.',
+						'target_url'         => $u['url'],
+						'target_query'       => '',
+						'cause'              => 'Thiếu Organization/LocalBusiness/TravelAgency kèm thông tin liên hệ & sameAs khiến AI khó xác thực thương hiệu.',
+						'solution'           => 'Bổ sung JSON-LD Organization/TravelAgency đầy đủ name, url, logo, telephone, address, sameAs.',
+						'expected_kpi'       => 'Entity Information đạt trạng thái Nhất quán.',
+						'measurement_method' => 'Quét lại Technical Readiness trong Tab 08.',
+					)
+				);
+			}
+		}
+	}
+}

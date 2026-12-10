@@ -1,0 +1,16 @@
+.DS_Store
+Thumbs.db
+*.log
+*.zip
+node_modules/
+vendor/
+.idea/
+.vscode/
+*.json.bak
+service-account*.json
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+.env
+.env.*

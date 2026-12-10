@@ -1,0 +1,2584 @@
+<?php
+/**
+ * Admin Dashboard, Settings Page, and AJAX endpoints for SEO Web Analytics.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class SWA_Admin {
+
+	/**
+	 * Initialize hooks.
+	 */
+	public static function init(): void {
+		add_action( 'admin_menu', array( __CLASS__, 'register_menus' ) );
+		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
+
+		// AJAX endpoints.
+		add_action( 'wp_ajax_swa_test_connection', array( __CLASS__, 'ajax_test_connection' ) );
+		add_action( 'wp_ajax_swa_sync_data', array( __CLASS__, 'ajax_sync_data' ) );
+		add_action( 'wp_ajax_swa_get_dashboard_data', array( __CLASS__, 'ajax_get_dashboard_data' ) );
+		add_action( 'wp_ajax_swa_get_url_trend', array( __CLASS__, 'ajax_get_url_trend' ) );
+		add_action( 'wp_ajax_swa_save_action', array( __CLASS__, 'ajax_save_action' ) );
+		add_action( 'wp_ajax_swa_update_action_status', array( __CLASS__, 'ajax_update_action_status' ) );
+		add_action( 'wp_ajax_swa_delete_action', array( __CLASS__, 'ajax_delete_action' ) );
+		add_action( 'wp_ajax_swa_auto_generate_actions', array( __CLASS__, 'ajax_auto_generate_actions' ) );
+		add_action( 'wp_ajax_swa_run_content_audit', array( __CLASS__, 'ajax_run_content_audit' ) );
+		add_action( 'wp_ajax_swa_run_technical_audit', array( __CLASS__, 'ajax_run_technical_audit' ) );
+		add_action( 'wp_ajax_swa_save_annotation', array( __CLASS__, 'ajax_save_annotation' ) );
+		add_action( 'wp_ajax_swa_delete_annotation', array( __CLASS__, 'ajax_delete_annotation' ) );
+		add_action( 'wp_ajax_swa_run_geo_audit', array( __CLASS__, 'ajax_run_geo_audit' ) );
+		add_action( 'wp_ajax_swa_run_geo_visibility', array( __CLASS__, 'ajax_run_geo_visibility' ) );
+		add_action( 'wp_ajax_swa_generate_llms_txt', array( __CLASS__, 'ajax_generate_llms_txt' ) );
+		add_action( 'wp_ajax_swa_optimize_geo_url', array( __CLASS__, 'ajax_optimize_geo_url' ) );
+		add_action( 'wp_ajax_swa_run_geo_phase4_audit', array( __CLASS__, 'ajax_run_geo_phase4_audit' ) );
+		add_action( 'wp_ajax_swa_import_bot_logs', array( __CLASS__, 'ajax_import_bot_logs' ) );
+	}
+
+	/**
+	 * Register Admin Menu & Submenus.
+	 */
+	public static function register_menus(): void {
+		add_menu_page(
+			__( 'SEO Web Analytics', 'seo-web-analytics' ),
+			__( 'SEO Analytics', 'seo-web-analytics' ),
+			'manage_options',
+			'swa-dashboard',
+			array( __CLASS__, 'render_dashboard_page' ),
+			'dashicons-chart-area',
+			30
+		);
+
+		add_submenu_page(
+			'swa-dashboard',
+			__( 'Executive & Landing Page Dashboard', 'seo-web-analytics' ),
+			__( 'Dashboard', 'seo-web-analytics' ),
+			'manage_options',
+			'swa-dashboard',
+			array( __CLASS__, 'render_dashboard_page' )
+		);
+
+		add_submenu_page(
+			'swa-dashboard',
+			__( 'Google API Settings', 'seo-web-analytics' ),
+			__( 'Settings', 'seo-web-analytics' ),
+			'manage_options',
+			'swa-settings',
+			array( __CLASS__, 'render_settings_page' )
+		);
+	}
+
+	/**
+	 * Register plugin settings.
+	 */
+	public static function register_settings(): void {
+		register_setting(
+			'swa_settings_group',
+			'swa_service_account_json',
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => array( __CLASS__, 'sanitize_json_option' ),
+				'default'           => '',
+			)
+		);
+		register_setting(
+			'swa_settings_group',
+			'swa_auto_sync_enabled',
+			array(
+				'type'              => 'boolean',
+				'sanitize_callback' => 'rest_sanitize_boolean',
+				'default'           => true,
+			)
+		);
+		register_setting(
+			'swa_settings_group',
+			'swa_psi_api_key',
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_text_field',
+				'default'           => '',
+			)
+		);
+		register_setting(
+			'swa_settings_group',
+			'swa_gemini_api_key',
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_text_field',
+				'default'           => '',
+			)
+		);
+		register_setting(
+			'swa_settings_group',
+			'swa_perplexity_api_key',
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => 'sanitize_text_field',
+				'default'           => '',
+			)
+		);
+	}
+
+	/**
+	 * Sanitize Service Account JSON input.
+	 */
+	public static function sanitize_json_option( $value ): string {
+		$value = trim( (string) $value );
+		if ( '' === $value ) {
+			return '';
+		}
+		$decoded = json_decode( $value, true );
+		if ( ! is_array( $decoded ) || empty( $decoded['client_email'] ) || empty( $decoded['private_key'] ) ) {
+			add_settings_error(
+				'swa_service_account_json',
+				'swa_invalid_json',
+				__( 'JSON không hợp lệ: cần có trường client_email và private_key từ Google Service Account.', 'seo-web-analytics' ),
+				'error'
+			);
+			return (string) get_option( 'swa_service_account_json', '' );
+		}
+		return $value;
+	}
+
+	/**
+	 * Enqueue styles and scripts only on plugin pages.
+	 */
+	public static function enqueue_assets( string $hook ): void {
+		if ( false === strpos( $hook, 'swa-' ) ) {
+			return;
+		}
+
+		wp_enqueue_style(
+			'swa-google-fonts',
+			'https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700&display=swap',
+			array(),
+			null
+		);
+
+		wp_enqueue_style(
+			'swa-admin-css',
+			SWA_PLUGIN_URL . 'assets/css/admin.css',
+			array( 'swa-google-fonts' ),
+			SWA_VERSION
+		);
+
+		wp_enqueue_script(
+			'swa-chartjs',
+			'https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js',
+			array(),
+			'4.4.7',
+			true
+		);
+
+		wp_enqueue_script(
+			'swa-admin-js',
+			SWA_PLUGIN_URL . 'assets/js/admin.js',
+			array( 'jquery', 'swa-chartjs' ),
+			SWA_VERSION,
+			true
+		);
+
+		wp_localize_script(
+			'swa-admin-js',
+			'swaAdmin',
+			array(
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( 'swa_admin_nonce' ),
+				'i18n'    => array(
+					'syncing'      => __( 'Đang đồng bộ GSC & GA4...', 'seo-web-analytics' ),
+					'syncDone'     => __( 'Đồng bộ hoàn tất!', 'seo-web-analytics' ),
+					'testing'      => __( 'Đang kiểm tra kết nối...', 'seo-web-analytics' ),
+					'noData'       => __( 'Chưa có dữ liệu. Hãy thêm Domain + URL và bấm Sync Now.', 'seo-web-analytics' ),
+					'errorGeneric' => __( 'Có lỗi xảy ra. Vui lòng thử lại.', 'seo-web-analytics' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Render Dashboard HTML.
+	 */
+	public static function render_dashboard_page(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$sites = get_posts(
+			array(
+				'post_type'      => SWA_CPT::POST_TYPE,
+				'post_status'    => 'publish',
+				'posts_per_page' => -1,
+				'orderby'        => 'title',
+				'order'          => 'ASC',
+			)
+		);
+		?>
+		<div class="wrap swa-wrap">
+			<div class="swa-header">
+				<div class="swa-header__brand">
+					<div class="swa-brand-icon" aria-hidden="true">
+						<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>
+						</svg>
+					</div>
+					<div>
+						<h1><?php esc_html_e( 'SEO Web Analytics', 'seo-web-analytics' ); ?></h1>
+						<p class="swa-subtitle"><?php esc_html_e( 'Executive Overview & Landing Page Intelligence (GSC + GA4)', 'seo-web-analytics' ); ?></p>
+					</div>
+				</div>
+
+				<div class="swa-controls">
+					<div class="swa-control-group">
+						<label for="swa-site-filter" class="screen-reader-text"><?php esc_html_e( 'Domain', 'seo-web-analytics' ); ?></label>
+						<select id="swa-site-filter" class="swa-select">
+							<option value="0"><?php esc_html_e( 'Tất cả Domains', 'seo-web-analytics' ); ?></option>
+							<?php foreach ( $sites as $site ) : ?>
+								<option value="<?php echo esc_attr( $site->ID ); ?>">
+									<?php echo esc_html( $site->post_title ); ?>
+								</option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+
+					<div class="swa-control-group">
+						<label for="swa-range-filter" class="screen-reader-text"><?php esc_html_e( 'Khoảng thời gian', 'seo-web-analytics' ); ?></label>
+						<select id="swa-range-filter" class="swa-select">
+							<option value="7"><?php esc_html_e( '7 ngày qua', 'seo-web-analytics' ); ?></option>
+							<option value="28" selected><?php esc_html_e( '28 ngày qua', 'seo-web-analytics' ); ?></option>
+							<option value="90"><?php esc_html_e( '90 ngày qua', 'seo-web-analytics' ); ?></option>
+						</select>
+					</div>
+
+					<button type="button" id="swa-sync-btn" class="swa-btn swa-btn--primary">
+						<svg class="swa-icon-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+						</svg>
+						<span><?php esc_html_e( 'Sync Now', 'seo-web-analytics' ); ?></span>
+					</button>
+				</div>
+			</div>
+
+			<div id="swa-notice-box" class="swa-notice" style="display:none;" role="status" aria-live="polite"></div>
+
+			<?php if ( empty( $sites ) ) : ?>
+				<div class="swa-empty-state">
+					<h3><?php esc_html_e( 'Chưa có Domain nào được cấu hình', 'seo-web-analytics' ); ?></h3>
+					<p><?php esc_html_e( 'Hãy tạo một Tracked Domain, nhập GA4 Property ID, GSC Site URL và danh sách URL cần theo dõi.', 'seo-web-analytics' ); ?></p>
+					<div class="swa-empty-actions">
+						<a href="<?php echo esc_url( admin_url( 'post-new.php?post_type=' . SWA_CPT::POST_TYPE ) ); ?>" class="swa-btn swa-btn--primary">
+							<?php esc_html_e( '+ Thêm Tracked Domain', 'seo-web-analytics' ); ?>
+						</a>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=swa-settings' ) ); ?>" class="swa-btn swa-btn--secondary">
+							<?php esc_html_e( 'Cấu hình Google Service Account', 'seo-web-analytics' ); ?>
+						</a>
+					</div>
+				</div>
+			<?php else : ?>
+
+			<div class="swa-tabs" role="tablist">
+				<button type="button" class="swa-tab is-active" data-tab="overview" role="tab" aria-selected="true">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
+					</svg>
+					<span><?php esc_html_e( '01. Executive Overview', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="landing-pages" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/>
+					</svg>
+					<span><?php esc_html_e( '02. Landing Page Performance (Nhóm A–E)', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="queries" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+					</svg>
+					<span><?php esc_html_e( '03. Search Query Intelligence', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="opportunities" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>
+					</svg>
+					<span><?php esc_html_e( '04. SEO Opportunities', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="actions" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+					</svg>
+					<span><?php esc_html_e( '05. SEO Action Plan (P1–P4)', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="behavior" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+					</svg>
+					<span><?php esc_html_e( '06. Hành vi & Chuyển đổi (GA4)', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="content" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+					</svg>
+					<span><?php esc_html_e( '07. Content & Topical Authority', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="technical" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+					</svg>
+					<span><?php esc_html_e( '08. Technical SEO & Nhật ký', 'seo-web-analytics' ); ?></span>
+				</button>
+				<button type="button" class="swa-tab" data-tab="geo" role="tab" aria-selected="false">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+					</svg>
+					<span><?php esc_html_e( '09. AI Search & GEO', 'seo-web-analytics' ); ?></span>
+				</button>
+			</div>
+
+			<!-- TAB 1: EXECUTIVE OVERVIEW -->
+			<div id="swa-tab-overview" class="swa-tab-panel is-active" role="tabpanel">
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( 'Tầng 1 — Google Search Console (SEO Visibility)', 'seo-web-analytics' ); ?></h3>
+					<span class="swa-period-badge" id="swa-period-label"></span>
+				</div>
+				<div class="swa-kpi-grid" id="swa-gsc-kpis"></div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( 'Tầng 2 & 3 — Google Analytics 4 (User Quality & Business Impact)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-kpi-grid" id="swa-ga4-kpis"></div>
+
+				<div class="swa-overview-widgets">
+					<div class="swa-card swa-chart-card">
+						<div class="swa-card-header">
+							<h3><?php esc_html_e( 'Xu hướng theo ngày (Clicks, Impressions & Organic Sessions)', 'seo-web-analytics' ); ?></h3>
+						</div>
+						<div class="swa-chart-wrap">
+							<canvas id="swa-overview-chart"></canvas>
+						</div>
+					</div>
+
+					<div class="swa-card swa-dist-card">
+						<div class="swa-card-header">
+							<h3><?php esc_html_e( 'Phân bổ hiệu suất URL (A–E)', 'seo-web-analytics' ); ?></h3>
+						</div>
+						<div id="swa-group-distribution" class="swa-dist-list"></div>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 2: LANDING PAGE PERFORMANCE -->
+			<div id="swa-tab-landing-pages" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div class="swa-group-pills" id="swa-group-pills">
+							<button type="button" class="swa-pill is-active" data-group="ALL">Tất cả <span class="count">0</span></button>
+							<button type="button" class="swa-pill swa-pill--A" data-group="A">Nhóm A – Tăng trưởng <span class="count">0</span></button>
+							<button type="button" class="swa-pill swa-pill--B" data-group="B">Nhóm B – Tiềm năng <span class="count">0</span></button>
+							<button type="button" class="swa-pill swa-pill--C" data-group="C">Nhóm C – Suy giảm <span class="count">0</span></button>
+							<button type="button" class="swa-pill swa-pill--D" data-group="D">Nhóm D – Kém chất lượng <span class="count">0</span></button>
+							<button type="button" class="swa-pill swa-pill--E" data-group="E">Nhóm E – Không hiệu suất <span class="count">0</span></button>
+						</div>
+						<div class="swa-lp-search">
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+							</svg>
+							<input type="search" id="swa-url-search" placeholder="<?php esc_attr_e( 'Tìm theo URL hoặc path...', 'seo-web-analytics' ); ?>" />
+						</div>
+					</div>
+
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width: 26%;"><?php esc_html_e( 'Landing Page URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Clicks', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'CTR', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Pos.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Org. Sessions', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Eng. Rate', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Key Events', 'seo-web-analytics' ); ?></th>
+									<th style="width: 15%;"><?php esc_html_e( 'Phân nhóm', 'seo-web-analytics' ); ?></th>
+									<th style="width: 76px; text-align:center;"><?php esc_html_e( 'Trend', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-lp-tbody">
+								<tr><td colspan="10"><?php esc_html_e( 'Đang tải dữ liệu...', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 3: SEARCH QUERY INTELLIGENCE -->
+			<div id="swa-tab-queries" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div class="swa-group-pills" id="swa-query-bucket-pills">
+							<button type="button" class="swa-pill is-active" data-bucket="ALL">Tất cả <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top1_3">Top 1–3 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top4_10">Top 4–10 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top11_20">Top 11–20 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top21_50">Top 21–50 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="low_ctr">Impr. cao / CTR thấp <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="dropped">Clicks giảm mạnh <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="cannibal">Cannibalization <span class="count">0</span></button>
+						</div>
+
+						<div class="swa-query-filters">
+							<select id="swa-intent-filter" class="swa-select" style="min-width:190px;height:34px!important;">
+								<option value="ALL"><?php esc_html_e( 'Tất cả Intent', 'seo-web-analytics' ); ?></option>
+								<option value="transactional"><?php esc_html_e( 'Đặt tour / Mua hàng (Transactional)', 'seo-web-analytics' ); ?></option>
+								<option value="commercial"><?php esc_html_e( 'Cân nhắc / So sánh (Commercial)', 'seo-web-analytics' ); ?></option>
+								<option value="informational"><?php esc_html_e( 'Tìm hiểu thông tin (Informational)', 'seo-web-analytics' ); ?></option>
+								<option value="navigational"><?php esc_html_e( 'Tìm thương hiệu (Navigational)', 'seo-web-analytics' ); ?></option>
+							</select>
+							<div class="swa-lp-search">
+								<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+								</svg>
+								<input type="search" id="swa-query-search" placeholder="<?php esc_attr_e( 'Tìm từ khóa hoặc URL...', 'seo-web-analytics' ); ?>" />
+							</div>
+						</div>
+					</div>
+
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width: 24%;"><?php esc_html_e( 'Search Query', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Intent', 'seo-web-analytics' ); ?></th>
+									<th style="width: 24%;"><?php esc_html_e( 'Landing Page', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Clicks', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'CTR', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Avg. Pos.', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Trạng thái', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-queries-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Đang tải dữ liệu từ khóa...', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 4: SEO OPPORTUNITIES -->
+			<div id="swa-tab-opportunities" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-opp-grid" id="swa-opp-container">
+					<p><?php esc_html_e( 'Đang phân tích cơ hội SEO...', 'seo-web-analytics' ); ?></p>
+				</div>
+			</div>
+
+			<!-- TAB 5: SEO ACTION PLAN (P1-P4) -->
+			<div id="swa-tab-actions" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div class="swa-group-pills" id="swa-action-priority-pills">
+							<button type="button" class="swa-pill is-active" data-priority="ALL">Tất cả <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P1">P1 – Khẩn cấp <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P2">P2 – Ưu tiên cao <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P3">P3 – Trung bình <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P4">P4 – Dài hạn <span class="count">0</span></button>
+						</div>
+						<div class="swa-query-filters">
+							<select id="swa-action-status-filter" class="swa-select" style="min-width:160px;height:34px!important;">
+								<option value="ALL"><?php esc_html_e( 'Tất cả trạng thái', 'seo-web-analytics' ); ?></option>
+								<option value="todo"><?php esc_html_e( 'Cần làm', 'seo-web-analytics' ); ?></option>
+								<option value="in_progress"><?php esc_html_e( 'Đang triển khai', 'seo-web-analytics' ); ?></option>
+								<option value="done"><?php esc_html_e( 'Hoàn thành', 'seo-web-analytics' ); ?></option>
+							</select>
+						</div>
+					</div>
+
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:90px;"><?php esc_html_e( 'Ưu tiên', 'seo-web-analytics' ); ?></th>
+									<th style="width:26%;"><?php esc_html_e( 'Vấn đề & Giải pháp', 'seo-web-analytics' ); ?></th>
+									<th style="width:20%;"><?php esc_html_e( 'URL / Từ khóa', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'KPI kỳ vọng', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Đo lường (Before → Nay)', 'seo-web-analytics' ); ?></th>
+									<th style="width:140px;"><?php esc_html_e( 'Trạng thái', 'seo-web-analytics' ); ?></th>
+									<th style="width:90px;text-align:center;"><?php esc_html_e( 'Thao tác', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-actions-tbody">
+								<tr><td colspan="7"><?php esc_html_e( 'Chưa có nhiệm vụ SEO nào.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 6: GA4 BEHAVIOR & CONVERSION (6 KEY QUESTIONS) -->
+			<div id="swa-tab-behavior" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-opp-grid" id="swa-behavior-container">
+					<p><?php esc_html_e( 'Đang phân tích hành vi & chuyển đổi GA4...', 'seo-web-analytics' ); ?></p>
+				</div>
+			</div>
+
+			<!-- TAB 7: CONTENT & TOPICAL AUTHORITY -->
+			<div id="swa-tab-content" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '1. Content Performance (Hiệu suất nội dung từ GSC + GA4)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-opp-grid" id="swa-content-perf-grid" style="margin-bottom:18px;">
+					<p><?php esc_html_e( 'Đang phân tích hiệu suất nội dung...', 'seo-web-analytics' ); ?></p>
+				</div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '2. Content Structure (Topic Clusters, Cannibalization & Content Gap)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-card" style="margin-bottom:18px;">
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Cụm chủ đề (Cluster)', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Số URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Clicks', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Org. Sessions', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Query Top 10', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Trùng Intent', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Content Gap', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Pos. TB', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Đánh giá Authority', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-clusters-tbody">
+								<tr><td colspan="10"><?php esc_html_e( 'Đang phân tích cụm chủ đề...', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '3. Content Quality & On-page Audit (Title, H1-H3, Semantic, E-E-A-T, CTA, Internal Links)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div>
+							<p class="swa-subtitle" id="swa-audit-time"><?php esc_html_e( 'Kiểm tra Title/Meta, H1/H2/H3, Semantic Coverage với từ khóa chính, Incoming/Outbound Internal Links, E-E-A-T & CTA.', 'seo-web-analytics' ); ?></p>
+						</div>
+						<button type="button" id="swa-run-audit-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+							</svg>
+							<span><?php esc_html_e( 'Quét On-page Audit', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:22%;"><?php esc_html_e( 'URL & Query chính', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'HTTP', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Số chữ', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Title / Meta', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'H1 / H2 / H3', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Int. Link (In/Out)', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Semantic / CTA / Schema', 'seo-web-analytics' ); ?></th>
+									<th style="width:24%;"><?php esc_html_e( 'Vấn đề cần tối ưu', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-audit-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Bấm "Quét On-page Audit" để kiểm tra cấu trúc nội dung thực tế của website.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 8: TECHNICAL SEO & TIMELINE ANNOTATIONS -->
+			<div id="swa-tab-technical" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-lp-toolbar" style="margin-bottom:14px;">
+					<div>
+						<h3 style="margin:0 0 2px;font-size:15px;color:var(--swa-color-fg);"><?php esc_html_e( 'Kiểm tra Technical SEO & Core Web Vitals', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle" id="swa-tech-time"><?php esc_html_e( 'Kiểm tra robots.txt, Sitemap, Core Web Vitals (LCP, INP, CLS), Redirect Chains, Canonical, Meta Robots, Schema @type & GSC Index.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<button type="button" id="swa-run-tech-btn" class="swa-btn swa-btn--primary">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+						</svg>
+						<span><?php esc_html_e( 'Quét Technical SEO', 'seo-web-analytics' ); ?></span>
+					</button>
+				</div>
+
+				<div class="swa-kpi-grid" id="swa-tech-overview" style="margin-bottom:16px;"></div>
+
+				<div class="swa-card" style="margin-bottom:18px;">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'Kiểm tra kỹ thuật từng URL (Top 10 URL · GSC Index trên 5 URL đầu)', 'seo-web-analytics' ); ?></h3>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:20%;"><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Redirect Chain', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Canonical & Robots', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Structured Data (@type)', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'GSC Indexing', 'seo-web-analytics' ); ?></th>
+									<th style="width:22%;"><?php esc_html_e( 'Cảnh báo kỹ thuật', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-tech-tbody">
+								<tr><td colspan="6"><?php esc_html_e( 'Bấm "Quét Technical SEO" để bắt đầu kiểm tra.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div class="swa-card">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'Nhật ký thay đổi kỹ thuật & Google Algorithm (Annotations)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle"><?php esc_html_e( 'Ghi lại ngày deploy code, đổi theme, sửa nội dung lớn hoặc Google Core Update để đối chiếu với biến động traffic.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<form id="swa-annotation-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+						<input type="date" id="swa-ann-date" required style="height:34px;padding:0 8px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+						<select id="swa-ann-type" class="swa-select" style="min-width:150px;height:34px!important;">
+							<option value="Technical">Thay đổi Kỹ thuật</option>
+							<option value="Content">Cập nhật Nội dung</option>
+							<option value="Google Update">Google Algorithm Update</option>
+						</select>
+						<input type="text" id="swa-ann-title" required placeholder="Mô tả sự kiện (VD: Bật cache, đổi title hàng loạt, Google Core Update...)" style="flex:1;min-width:240px;height:34px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+						<button type="submit" class="swa-btn swa-btn--primary" style="height:34px;">+ Lưu mốc</button>
+					</form>
+					<div id="swa-annotations-list" class="swa-opp-list"></div>
+				</div>
+			</div>
+
+			<!-- TAB 9: AI SEARCH & GEO INTELLIGENCE (PHASE 1) -->
+			<div id="swa-tab-geo" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-lp-toolbar" style="margin-bottom:14px;">
+					<div>
+						<h3 style="margin:0 0 2px;font-size:15px;color:var(--swa-color-fg);"><?php esc_html_e( 'AI Search & GEO Intelligence (Phase 1)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle" id="swa-geo-time"><?php esc_html_e( 'Đo AI Referral Traffic từ GA4 (ChatGPT, Perplexity, Claude, Gemini), AI Crawlability (robots.txt / llms.txt) & điểm GEO Content Readiness.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<div style="display:flex;gap:8px;flex-wrap:wrap;">
+						<button type="button" id="swa-gen-llms-btn" class="swa-btn swa-btn--secondary">
+							<span><?php esc_html_e( 'Tạo mẫu /llms.txt', 'seo-web-analytics' ); ?></span>
+						</button>
+						<button type="button" id="swa-run-geo-btn" class="swa-btn swa-btn--primary">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+							</svg>
+							<span><?php esc_html_e( 'Quét GEO Audit (Toàn bộ URL)', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+				</div>
+
+				<div id="swa-llms-box" class="swa-card" style="display:none;margin-bottom:14px;">
+					<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:center;">
+						<h3><?php esc_html_e( 'Nội dung mẫu /llms.txt (Copy lưu vào thư mục gốc website)', 'seo-web-analytics' ); ?></h3>
+						<button type="button" id="swa-copy-llms-btn" class="swa-btn swa-btn--secondary" style="height:28px;font-size:12px;">Copy</button>
+					</div>
+					<textarea id="swa-llms-preview" rows="10" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:12px;padding:10px;border:1px solid var(--swa-color-border);border-radius:6px;background:var(--swa-color-bg);"></textarea>
+				</div>
+
+				<div id="swa-geo-progress" class="swa-card" style="display:none;margin-bottom:14px;padding:12px 16px;">
+					<div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:6px;">
+						<span id="swa-geo-progress-text"><?php esc_html_e( 'Đang chuẩn bị quét...', 'seo-web-analytics' ); ?></span>
+						<span id="swa-geo-progress-pct" style="font-family:var(--swa-font-mono);">0%</span>
+					</div>
+					<div class="swa-dist-bar"><div id="swa-geo-progress-fill" class="swa-dist-fill swa-dist-fill--B" style="width:0%;"></div></div>
+				</div>
+
+				<div class="swa-kpi-grid" id="swa-geo-kpis" style="margin-bottom:16px;"></div>
+
+				<div class="swa-opp-grid" style="margin-bottom:18px;">
+					<div class="swa-opp-card">
+						<div class="swa-opp-card__head">
+							<h3><?php esc_html_e( 'Traffic từ công cụ AI (GA4 AI Referral)', 'seo-web-analytics' ); ?></h3>
+							<span class="swa-period-badge" id="swa-ai-ref-badge">0 nguồn</span>
+						</div>
+						<p class="swa-opp-card__desc"><?php esc_html_e( 'Lượt truy cập thực tế từ ChatGPT, Perplexity, Claude, Gemini, Copilot.', 'seo-web-analytics' ); ?></p>
+						<div id="swa-ai-ref-list" class="swa-opp-list"></div>
+					</div>
+
+					<div class="swa-opp-card">
+						<div class="swa-opp-card__head">
+							<h3><?php esc_html_e( 'AI Crawlability (robots.txt & /llms.txt)', 'seo-web-analytics' ); ?></h3>
+							<span class="swa-period-badge" id="swa-llms-badge">—</span>
+						</div>
+						<p class="swa-opp-card__desc"><?php esc_html_e( 'Kiểm tra các bot AI có được phép thu thập dữ liệu để trích dẫn nguồn hay không.', 'seo-web-analytics' ); ?></p>
+						<div id="swa-ai-bots-list" class="swa-opp-list"></div>
+					</div>
+				</div>
+
+				<div class="swa-card">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'GEO Content Optimization Score (Toàn bộ URL đang theo dõi)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle"><?php esc_html_e( 'Chấm điểm mức độ thân thiện cho AI trích xuất (Lists/Tables, FAQ Q&A, Heading H2/H3, Số liệu thực tế, Entity Schema) & tự động đẩy task vào Tab 05.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:24%;"><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'GEO Score', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'List / Bảng', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'FAQ / Hỏi-Đáp', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Số liệu thực', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Entity Schema', 'seo-web-analytics' ); ?></th>
+									<th style="width:24%;"><?php esc_html_e( 'Giải pháp tối ưu GEO', 'seo-web-analytics' ); ?></th>
+									<th style="width:96px;text-align:center;"><?php esc_html_e( 'Tối ưu AI', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-geo-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Bấm "Quét GEO Audit" để chấm điểm tối ưu AI Search cho website.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<!-- GEO PHASE 2: PROMPT VISIBILITY, CITATIONS & BRAND AUTHORITY -->
+				<div class="swa-card" style="margin-top:18px;">
+					<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+						<div>
+							<h3><?php esc_html_e( 'GEO Phase 2 — AI Search Visibility, Citations & Brand Authority', 'seo-web-analytics' ); ?></h3>
+							<p class="swa-subtitle" id="swa-geo-vis-time"><?php esc_html_e( 'Nhập bộ Prompt khách hàng hay hỏi AI (mỗi dòng 1 câu, tối đa 15 câu/lần) để kiểm tra tỷ lệ nhắc thương hiệu & nguồn trích dẫn qua Gemini Search Grounding / Perplexity.', 'seo-web-analytics' ); ?></p>
+						</div>
+						<button type="button" id="swa-run-geo-vis-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+							<span><?php esc_html_e( 'Kiểm tra AI Visibility', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+
+					<div style="margin-bottom:14px;">
+						<textarea id="swa-geo-prompts" rows="4" style="width:100%;padding:8px 10px;border:1px solid var(--swa-color-border);border-radius:6px;font-family:var(--swa-font-mono);font-size:12.5px;"
+							placeholder="best 4 island tour in phu quoc&#10;phu quoc private car rental with driver&#10;best tour operator in phu quoc"></textarea>
+					</div>
+
+					<div class="swa-kpi-grid" id="swa-geo-vis-kpis" style="margin-bottom:14px;"></div>
+
+					<div class="swa-opp-grid">
+						<div class="swa-opp-card" style="grid-column: 1 / -1;">
+							<div class="swa-opp-card__head">
+								<h3><?php esc_html_e( 'Kết quả theo từng Prompt (Brand Mention & Citations)', 'seo-web-analytics' ); ?></h3>
+							</div>
+							<div class="swa-table-responsive">
+								<table class="swa-lp-table">
+									<thead>
+										<tr>
+											<th style="width:22%;"><?php esc_html_e( 'Prompt mục tiêu', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'AI Engine', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'Nhắc Brand?', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'Trích dẫn Domain?', 'seo-web-analytics' ); ?></th>
+											<th style="width:24%;"><?php esc_html_e( 'Nguồn AI trích dẫn', 'seo-web-analytics' ); ?></th>
+											<th style="width:26%;"><?php esc_html_e( 'Trích đoạn câu trả lời', 'seo-web-analytics' ); ?></th>
+										</tr>
+									</thead>
+									<tbody id="swa-geo-vis-tbody">
+										<tr><td colspan="6"><?php esc_html_e( 'Nhập Prompt và bấm "Kiểm tra AI Visibility" để xem kết quả.', 'seo-web-analytics' ); ?></td></tr>
+									</tbody>
+								</table>
+							</div>
+						</div>
+
+						<div class="swa-opp-card" style="grid-column: 1 / -1;">
+							<div class="swa-opp-card__head">
+								<h3><?php esc_html_e( 'Bảng xếp hạng Nguồn được AI trích dẫn nhiều nhất (Brand vs Đối thủ)', 'seo-web-analytics' ); ?></h3>
+							</div>
+							<div id="swa-geo-domains-list" class="swa-opp-list"></div>
+						</div>
+					</div>
+				</div>
+
+				<?php self::render_geo_phase4_section(); ?>
+			</div>
+
+			<?php endif; ?>
+		</div>
+
+		<!-- URL Trend Modal -->
+		<div id="swa-url-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="swa-modal-title">
+			<div class="swa-modal__backdrop"></div>
+			<div class="swa-modal__dialog">
+				<div class="swa-modal__header">
+					<h3 id="swa-modal-title"><?php esc_html_e( 'Xu hướng URL', 'seo-web-analytics' ); ?></h3>
+					<button type="button" class="swa-modal__close" aria-label="<?php esc_attr_e( 'Đóng', 'seo-web-analytics' ); ?>">&times;</button>
+				</div>
+				<div class="swa-modal__body">
+					<canvas id="swa-url-trend-chart"></canvas>
+				</div>
+			</div>
+		</div>
+
+		<!-- Action Plan Modal -->
+		<div id="swa-action-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="swa-action-modal-title">
+			<div class="swa-modal__backdrop"></div>
+			<div class="swa-modal__dialog" style="max-width:680px;">
+				<div class="swa-modal__header">
+					<h3 id="swa-action-modal-title"><?php esc_html_e( 'Tạo / Sửa Nhiệm vụ SEO (Action Plan)', 'seo-web-analytics' ); ?></h3>
+					<button type="button" class="swa-modal__close" aria-label="<?php esc_attr_e( 'Đóng', 'seo-web-analytics' ); ?>">&times;</button>
+				</div>
+				<form id="swa-action-form" class="swa-action-form">
+					<input type="hidden" id="swa-act-id" value="0" />
+					<input type="hidden" id="swa-act-baseline" value="" />
+					<div class="swa-form-grid">
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-title"><?php esc_html_e( '1. Vấn đề phát hiện *', 'seo-web-analytics' ); ?></label>
+							<input type="text" id="swa-act-title" required placeholder="VD: Trang Tour 4 Đảo giảm 20% Clicks dù Impressions giữ nguyên" />
+						</div>
+						<div class="swa-form-field">
+							<label for="swa-act-priority"><?php esc_html_e( '2. Mức độ ưu tiên', 'seo-web-analytics' ); ?></label>
+							<select id="swa-act-priority">
+								<option value="P1">P1 – Khẩn cấp (Xử lý ngay)</option>
+								<option value="P2" selected>P2 – Ưu tiên cao</option>
+								<option value="P3">P3 – Trung bình</option>
+								<option value="P4">P4 – Dài hạn</option>
+							</select>
+						</div>
+						<div class="swa-form-field">
+							<label for="swa-act-status"><?php esc_html_e( '3. Trạng thái triển khai', 'seo-web-analytics' ); ?></label>
+							<select id="swa-act-status">
+								<option value="todo">Cần làm</option>
+								<option value="in_progress">Đang triển khai</option>
+								<option value="done">Hoàn thành</option>
+							</select>
+						</div>
+						<div class="swa-form-field">
+							<label for="swa-act-url"><?php esc_html_e( '4. URL mục tiêu', 'seo-web-analytics' ); ?></label>
+							<input type="url" id="swa-act-url" placeholder="https://..." />
+						</div>
+						<div class="swa-form-field">
+							<label for="swa-act-query"><?php esc_html_e( '5. Từ khóa liên quan', 'seo-web-analytics' ); ?></label>
+							<input type="text" id="swa-act-query" placeholder="VD: phu quoc 4 island tour" />
+						</div>
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-evidence"><?php esc_html_e( '6. Dữ liệu chứng minh', 'seo-web-analytics' ); ?></label>
+							<textarea id="swa-act-evidence" rows="2" placeholder="VD: CTR 1.4%, Position 12.5, Impressions 1,200/28d..."></textarea>
+						</div>
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-cause"><?php esc_html_e( '7. Nguyên nhân có khả năng xảy ra', 'seo-web-analytics' ); ?></label>
+							<textarea id="swa-act-cause" rows="2" placeholder="VD: Title chưa hấp dẫn hoặc đối thủ mới lên Top..."></textarea>
+						</div>
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-solution"><?php esc_html_e( '8. Giải pháp cụ thể', 'seo-web-analytics' ); ?></label>
+							<textarea id="swa-act-solution" rows="2" placeholder="VD: Viết lại Title + Meta Description, bổ sung FAQ Schema..."></textarea>
+						</div>
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-kpi"><?php esc_html_e( '8. KPI kỳ vọng', 'seo-web-analytics' ); ?></label>
+							<input type="text" id="swa-act-kpi" placeholder="VD: Tăng CTR lên >= 3.0% và lọt Top 8" />
+						</div>
+						<div class="swa-form-field swa-form-field--full">
+							<label for="swa-act-measure"><?php esc_html_e( '9. Cách đo lường kết quả sau khi triển khai', 'seo-web-analytics' ); ?></label>
+							<textarea id="swa-act-measure" rows="2" placeholder="VD: So sánh Clicks, CTR và Position tại cột Before → Nay sau 14 và 28 ngày..."></textarea>
+						</div>
+					</div>
+					<div class="swa-modal__footer">
+						<button type="button" class="swa-btn swa-btn--secondary swa-modal__close"><?php esc_html_e( 'Hủy', 'seo-web-analytics' ); ?></button>
+						<button type="submit" class="swa-btn swa-btn--primary"><?php esc_html_e( 'Lưu Nhiệm vụ', 'seo-web-analytics' ); ?></button>
+					</div>
+				</form>
+			</div>
+		</div>
+
+		<!-- GEO Phase 3: AI Content Optimizer Modal -->
+		<div id="swa-geo-opt-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="swa-geo-opt-title">
+			<div class="swa-modal__backdrop"></div>
+			<div class="swa-modal__dialog" style="max-width:760px;max-height:88vh;overflow-y:auto;">
+				<div class="swa-modal__header">
+					<h3 id="swa-geo-opt-title"><?php esc_html_e( 'GEO Content Optimizer (AI)', 'seo-web-analytics' ); ?></h3>
+					<button type="button" class="swa-modal__close" aria-label="<?php esc_attr_e( 'Đóng', 'seo-web-analytics' ); ?>">&times;</button>
+				</div>
+				<div id="swa-geo-opt-body" class="swa-action-form">
+					<p><?php esc_html_e( 'Đang phân tích nội dung & sinh đề xuất tối ưu GEO bằng Gemini...', 'seo-web-analytics' ); ?></p>
+				</div>
+				<div class="swa-modal__footer">
+					<button type="button" id="swa-geo-opt-regen" class="swa-btn swa-btn--secondary"><?php esc_html_e( 'Tạo lại bằng AI', 'seo-web-analytics' ); ?></button>
+					<button type="button" class="swa-btn swa-btn--primary swa-modal__close"><?php esc_html_e( 'Đóng', 'seo-web-analytics' ); ?></button>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render Settings Page HTML.
+	 */
+	public static function render_settings_page(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$json_raw  = (string) get_option( 'swa_service_account_json', '' );
+		$auto_sync = (bool) get_option( 'swa_auto_sync_enabled', true );
+		$decoded   = json_decode( $json_raw, true );
+		$email     = is_array( $decoded ) && ! empty( $decoded['client_email'] ) ? $decoded['client_email'] : '';
+		?>
+		<div class="wrap swa-wrap">
+			<h1><?php esc_html_e( 'SEO Web Analytics — Google API Settings', 'seo-web-analytics' ); ?></h1>
+			<?php settings_errors(); ?>
+
+			<div class="swa-card" style="max-width: 860px; margin-top: 20px;">
+				<form method="post" action="options.php">
+					<?php settings_fields( 'swa_settings_group' ); ?>
+					<table class="form-table">
+						<tr>
+							<th><label for="swa_service_account_json"><?php esc_html_e( 'Google Service Account JSON Key', 'seo-web-analytics' ); ?></label></th>
+							<td>
+								<textarea id="swa_service_account_json" name="swa_service_account_json" rows="10" class="large-text code"
+									placeholder='{"type": "service_account", "project_id": "...", "private_key": "-----BEGIN PRIVATE KEY-----\n...", "client_email": "..."}'><?php echo esc_textarea( $json_raw ); ?></textarea>
+								<?php if ( $email ) : ?>
+									<p class="description" style="color:#007017;">
+										<strong><?php esc_html_e( 'Service Account Email:', 'seo-web-analytics' ); ?></strong>
+										<code><?php echo esc_html( $email ); ?></code>
+										— <?php esc_html_e( 'Hãy cấp quyền Viewer cho email này trong GA4 Property và Google Search Console của bạn.', 'seo-web-analytics' ); ?>
+									</p>
+								<?php else : ?>
+									<p class="description"><?php esc_html_e( 'Dán toàn bộ nội dung file .json tải về từ Google Cloud Console (IAM & Admin → Service Accounts → Keys).', 'seo-web-analytics' ); ?></p>
+								<!-- TAB 3: SEARCH QUERY INTELLIGENCE -->
+			<div id="swa-tab-queries" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div class="swa-group-pills" id="swa-query-bucket-pills">
+							<button type="button" class="swa-pill is-active" data-bucket="ALL">Tất cả <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top1_3">Top 1–3 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top4_10">Top 4–10 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top11_20">Top 11–20 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="top21_50">Top 21–50 <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="low_ctr">Impr. cao / CTR thấp <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="dropped">Clicks giảm mạnh <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-bucket="cannibal">Cannibalization <span class="count">0</span></button>
+						</div>
+
+						<div class="swa-query-filters">
+							<select id="swa-intent-filter" class="swa-select" style="min-width:190px;height:34px!important;">
+								<option value="ALL"><?php esc_html_e( 'Tất cả Intent', 'seo-web-analytics' ); ?></option>
+								<option value="transactional"><?php esc_html_e( 'Đặt tour / Mua hàng (Transactional)', 'seo-web-analytics' ); ?></option>
+								<option value="commercial"><?php esc_html_e( 'Cân nhắc / So sánh (Commercial)', 'seo-web-analytics' ); ?></option>
+								<option value="informational"><?php esc_html_e( 'Tìm hiểu thông tin (Informational)', 'seo-web-analytics' ); ?></option>
+								<option value="navigational"><?php esc_html_e( 'Tìm thương hiệu (Navigational)', 'seo-web-analytics' ); ?></option>
+							</select>
+							<div class="swa-lp-search">
+								<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+								</svg>
+								<input type="search" id="swa-query-search" placeholder="<?php esc_attr_e( 'Tìm từ khóa hoặc URL...', 'seo-web-analytics' ); ?>" />
+							</div>
+						</div>
+					</div>
+
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width: 24%;"><?php esc_html_e( 'Search Query', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Intent', 'seo-web-analytics' ); ?></th>
+									<th style="width: 24%;"><?php esc_html_e( 'Landing Page', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Clicks', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'CTR', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Avg. Pos.', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Trạng thái', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-queries-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Đang tải dữ liệu từ khóa...', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 4: SEO OPPORTUNITIES -->
+			<div id="swa-tab-opportunities" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-opp-grid" id="swa-opp-container">
+					<p><?php esc_html_e( 'Đang phân tích cơ hội SEO...', 'seo-web-analytics' ); ?></p>
+				</div>
+			</div>
+
+			<!-- TAB 5: SEO ACTION PLAN (P1-P4) -->
+			<div id="swa-tab-actions" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div class="swa-group-pills" id="swa-action-priority-pills">
+							<button type="button" class="swa-pill is-active" data-priority="ALL">Tất cả <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P1">P1 – Khẩn cấp <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P2">P2 – Ưu tiên cao <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P3">P3 – Trung bình <span class="count">0</span></button>
+							<button type="button" class="swa-pill" data-priority="P4">P4 – Dài hạn <span class="count">0</span></button>
+						</div>
+						<div class="swa-query-filters">
+							<select id="swa-action-status-filter" class="swa-select" style="min-width:160px;height:34px!important;">
+								<option value="ALL"><?php esc_html_e( 'Tất cả trạng thái', 'seo-web-analytics' ); ?></option>
+								<option value="todo"><?php esc_html_e( 'Cần làm', 'seo-web-analytics' ); ?></option>
+								<option value="in_progress"><?php esc_html_e( 'Đang triển khai', 'seo-web-analytics' ); ?></option>
+								<option value="done"><?php esc_html_e( 'Hoàn thành', 'seo-web-analytics' ); ?></option>
+							</select>
+						</div>
+					</div>
+
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:90px;"><?php esc_html_e( 'Ưu tiên', 'seo-web-analytics' ); ?></th>
+									<th style="width:26%;"><?php esc_html_e( 'Vấn đề & Giải pháp', 'seo-web-analytics' ); ?></th>
+									<th style="width:20%;"><?php esc_html_e( 'URL / Từ khóa', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'KPI kỳ vọng', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Đo lường (Before → Nay)', 'seo-web-analytics' ); ?></th>
+									<th style="width:140px;"><?php esc_html_e( 'Trạng thái', 'seo-web-analytics' ); ?></th>
+									<th style="width:90px;text-align:center;"><?php esc_html_e( 'Thao tác', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-actions-tbody">
+								<tr><td colspan="7"><?php esc_html_e( 'Chưa có nhiệm vụ SEO nào.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 6: GA4 BEHAVIOR & CONVERSION (6 KEY QUESTIONS) -->
+			<div id="swa-tab-behavior" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-opp-grid" id="swa-behavior-container">
+					<p><?php esc_html_e( 'Đang phân tích hành vi & chuyển đổi GA4...', 'seo-web-analytics' ); ?></p>
+				</div>
+			</div>
+
+			<!-- TAB 7: CONTENT & TOPICAL AUTHORITY -->
+			<div id="swa-tab-content" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '1. Content Performance (Hiệu suất nội dung từ GSC + GA4)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-opp-grid" id="swa-content-perf-grid" style="margin-bottom:18px;">
+					<p><?php esc_html_e( 'Đang phân tích hiệu suất nội dung...', 'seo-web-analytics' ); ?></p>
+				</div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '2. Content Structure (Topic Clusters, Cannibalization & Content Gap)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-card" style="margin-bottom:18px;">
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Cụm chủ đề (Cluster)', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Số URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Clicks', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Org. Sessions', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Query Top 10', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Trùng Intent', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Content Gap', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Pos. TB', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Đánh giá Authority', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-clusters-tbody">
+								<tr><td colspan="10"><?php esc_html_e( 'Đang phân tích cụm chủ đề...', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div class="swa-section-head">
+					<h3 class="swa-section-label"><?php esc_html_e( '3. Content Quality & On-page Audit (Title, H1-H3, Semantic, E-E-A-T, CTA, Internal Links)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-card">
+					<div class="swa-lp-toolbar">
+						<div>
+							<p class="swa-subtitle" id="swa-audit-time"><?php esc_html_e( 'Kiểm tra Title/Meta, H1/H2/H3, Semantic Coverage với từ khóa chính, Incoming/Outbound Internal Links, E-E-A-T & CTA.', 'seo-web-analytics' ); ?></p>
+						</div>
+						<button type="button" id="swa-run-audit-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+							</svg>
+							<span><?php esc_html_e( 'Quét On-page Audit', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:22%;"><?php esc_html_e( 'URL & Query chính', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'HTTP', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Số chữ', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Title / Meta', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'H1 / H2 / H3', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Int. Link (In/Out)', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Semantic / CTA / Schema', 'seo-web-analytics' ); ?></th>
+									<th style="width:24%;"><?php esc_html_e( 'Vấn đề cần tối ưu', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-audit-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Bấm "Quét On-page Audit" để kiểm tra cấu trúc nội dung thực tế của website.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- TAB 8: TECHNICAL SEO & TIMELINE ANNOTATIONS -->
+			<div id="swa-tab-technical" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-lp-toolbar" style="margin-bottom:14px;">
+					<div>
+						<h3 style="margin:0 0 2px;font-size:15px;color:var(--swa-color-fg);"><?php esc_html_e( 'Kiểm tra Technical SEO & Core Web Vitals', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle" id="swa-tech-time"><?php esc_html_e( 'Kiểm tra robots.txt, Sitemap, Core Web Vitals (LCP, INP, CLS), Redirect Chains, Canonical, Meta Robots, Schema @type & GSC Index.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<button type="button" id="swa-run-tech-btn" class="swa-btn swa-btn--primary">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+						</svg>
+						<span><?php esc_html_e( 'Quét Technical SEO', 'seo-web-analytics' ); ?></span>
+					</button>
+				</div>
+
+				<div class="swa-kpi-grid" id="swa-tech-overview" style="margin-bottom:16px;"></div>
+
+				<div class="swa-card" style="margin-bottom:18px;">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'Kiểm tra kỹ thuật từng URL (Top 10 URL · GSC Index trên 5 URL đầu)', 'seo-web-analytics' ); ?></h3>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:20%;"><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Redirect Chain', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Canonical & Robots', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Structured Data (@type)', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'GSC Indexing', 'seo-web-analytics' ); ?></th>
+									<th style="width:22%;"><?php esc_html_e( 'Cảnh báo kỹ thuật', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-tech-tbody">
+								<tr><td colspan="6"><?php esc_html_e( 'Bấm "Quét Technical SEO" để bắt đầu kiểm tra.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div class="swa-card">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'Nhật ký thay đổi kỹ thuật & Google Algorithm (Annotations)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle"><?php esc_html_e( 'Ghi lại ngày deploy code, đổi theme, sửa nội dung lớn hoặc Google Core Update để đối chiếu với biến động traffic.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<form id="swa-annotation-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+						<input type="date" id="swa-ann-date" required style="height:34px;padding:0 8px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+						<select id="swa-ann-type" class="swa-select" style="min-width:150px;height:34px!important;">
+							<option value="Technical">Thay đổi Kỹ thuật</option>
+							<option value="Content">Cập nhật Nội dung</option>
+							<option value="Google Update">Google Algorithm Update</option>
+						</select>
+						<input type="text" id="swa-ann-title" required placeholder="Mô tả sự kiện (VD: Bật cache, đổi title hàng loạt, Google Core Update...)" style="flex:1;min-width:240px;height:34px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+						<button type="submit" class="swa-btn swa-btn--primary" style="height:34px;">+ Lưu mốc</button>
+					</form>
+					<div id="swa-annotations-list" class="swa-opp-list"></div>
+				</div>
+			</div>
+
+			<!-- TAB 9: AI SEARCH & GEO INTELLIGENCE (PHASE 1) -->
+			<div id="swa-tab-geo" class="swa-tab-panel" role="tabpanel">
+				<div class="swa-lp-toolbar" style="margin-bottom:14px;">
+					<div>
+						<h3 style="margin:0 0 2px;font-size:15px;color:var(--swa-color-fg);"><?php esc_html_e( 'AI Search & GEO Intelligence (Phase 1)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle" id="swa-geo-time"><?php esc_html_e( 'Đo AI Referral Traffic từ GA4 (ChatGPT, Perplexity, Claude, Gemini), AI Crawlability (robots.txt / llms.txt) & điểm GEO Content Readiness.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<div style="display:flex;gap:8px;flex-wrap:wrap;">
+						<button type="button" id="swa-gen-llms-btn" class="swa-btn swa-btn--secondary">
+							<span><?php esc_html_e( 'Tạo mẫu /llms.txt', 'seo-web-analytics' ); ?></span>
+						</button>
+						<button type="button" id="swa-run-geo-btn" class="swa-btn swa-btn--primary">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+							</svg>
+							<span><?php esc_html_e( 'Quét GEO Audit (Toàn bộ URL)', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+				</div>
+
+				<div id="swa-llms-box" class="swa-card" style="display:none;margin-bottom:14px;">
+					<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:center;">
+						<h3><?php esc_html_e( 'Nội dung mẫu /llms.txt (Copy lưu vào thư mục gốc website)', 'seo-web-analytics' ); ?></h3>
+						<button type="button" id="swa-copy-llms-btn" class="swa-btn swa-btn--secondary" style="height:28px;font-size:12px;">Copy</button>
+					</div>
+					<textarea id="swa-llms-preview" rows="10" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:12px;padding:10px;border:1px solid var(--swa-color-border);border-radius:6px;background:var(--swa-color-bg);"></textarea>
+				</div>
+
+				<div id="swa-geo-progress" class="swa-card" style="display:none;margin-bottom:14px;padding:12px 16px;">
+					<div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:6px;">
+						<span id="swa-geo-progress-text"><?php esc_html_e( 'Đang chuẩn bị quét...', 'seo-web-analytics' ); ?></span>
+						<span id="swa-geo-progress-pct" style="font-family:var(--swa-font-mono);">0%</span>
+					</div>
+					<div class="swa-dist-bar"><div id="swa-geo-progress-fill" class="swa-dist-fill swa-dist-fill--B" style="width:0%;"></div></div>
+				</div>
+
+				<div class="swa-kpi-grid" id="swa-geo-kpis" style="margin-bottom:16px;"></div>
+
+				<div class="swa-opp-grid" style="margin-bottom:18px;">
+					<div class="swa-opp-card">
+						<div class="swa-opp-card__head">
+							<h3><?php esc_html_e( 'Traffic từ công cụ AI (GA4 AI Referral)', 'seo-web-analytics' ); ?></h3>
+							<span class="swa-period-badge" id="swa-ai-ref-badge">0 nguồn</span>
+						</div>
+						<p class="swa-opp-card__desc"><?php esc_html_e( 'Lượt truy cập thực tế từ ChatGPT, Perplexity, Claude, Gemini, Copilot.', 'seo-web-analytics' ); ?></p>
+						<div id="swa-ai-ref-list" class="swa-opp-list"></div>
+					</div>
+
+					<div class="swa-opp-card">
+						<div class="swa-opp-card__head">
+							<h3><?php esc_html_e( 'AI Crawlability (robots.txt & /llms.txt)', 'seo-web-analytics' ); ?></h3>
+							<span class="swa-period-badge" id="swa-llms-badge">—</span>
+						</div>
+						<p class="swa-opp-card__desc"><?php esc_html_e( 'Kiểm tra các bot AI có được phép thu thập dữ liệu để trích dẫn nguồn hay không.', 'seo-web-analytics' ); ?></p>
+						<div id="swa-ai-bots-list" class="swa-opp-list"></div>
+					</div>
+				</div>
+
+				<div class="swa-card">
+					<div class="swa-card-header">
+						<h3><?php esc_html_e( 'GEO Content Optimization Score (Toàn bộ URL đang theo dõi)', 'seo-web-analytics' ); ?></h3>
+						<p class="swa-subtitle"><?php esc_html_e( 'Chấm điểm mức độ thân thiện cho AI trích xuất (Lists/Tables, FAQ Q&A, Heading H2/H3, Số liệu thực tế, Entity Schema) & tự động đẩy task vào Tab 05.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th style="width:24%;"><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'GEO Score', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'List / Bảng', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'FAQ / Hỏi-Đáp', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Số liệu thực', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Entity Schema', 'seo-web-analytics' ); ?></th>
+									<th style="width:24%;"><?php esc_html_e( 'Giải pháp tối ưu GEO', 'seo-web-analytics' ); ?></th>
+									<th style="width:96px;text-align:center;"><?php esc_html_e( 'Tối ưu AI', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-geo-tbody">
+								<tr><td colspan="8"><?php esc_html_e( 'Bấm "Quét GEO Audit" để chấm điểm tối ưu AI Search cho website.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<!-- GEO PHASE 2: PROMPT VISIBILITY, CITATIONS & BRAND AUTHORITY -->
+				<div class="swa-card" style="margin-top:18px;">
+					<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+						<div>
+							<h3><?php esc_html_e( 'GEO Phase 2 — AI Search Visibility, Citations & Brand Authority', 'seo-web-analytics' ); ?></h3>
+							<p class="swa-subtitle" id="swa-geo-vis-time"><?php esc_html_e( 'Nhập bộ Prompt khách hàng hay hỏi AI (mỗi dòng 1 câu, tối đa 15 câu/lần) để kiểm tra tỷ lệ nhắc thương hiệu & nguồn trích dẫn qua Gemini Search Grounding / Perplexity.', 'seo-web-analytics' ); ?></p>
+						</div>
+						<button type="button" id="swa-run-geo-vis-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+							<span><?php esc_html_e( 'Kiểm tra AI Visibility', 'seo-web-analytics' ); ?></span>
+						</button>
+					</div>
+
+					<div style="margin-bottom:14px;">
+						<textarea id="swa-geo-prompts" rows="4" style="width:100%;padding:8px 10px;border:1px solid var(--swa-color-border);border-radius:6px;font-family:var(--swa-font-mono);font-size:12.5px;"
+							placeholder="best 4 island tour in phu quoc&#10;phu quoc private car rental with driver&#10;best tour operator in phu quoc"></textarea>
+					</div>
+
+					<div class="swa-kpi-grid" id="swa-geo-vis-kpis" style="margin-bottom:14px;"></div>
+
+					<div class="swa-opp-grid">
+						<div class="swa-opp-card" style="grid-column: 1 / -1;">
+							<div class="swa-opp-card__head">
+								<h3><?php esc_html_e( 'Kết quả theo từng Prompt (Brand Mention & Citations)', 'seo-web-analytics' ); ?></h3>
+							</div>
+							<div class="swa-table-responsive">
+								<table class="swa-lp-table">
+									<thead>
+										<tr>
+											<th style="width:22%;"><?php esc_html_e( 'Prompt mục tiêu', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'AI Engine', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'Nhắc Brand?', 'seo-web-analytics' ); ?></th>
+											<th><?php esc_html_e( 'Trích dẫn Domain?', 'seo-web-analytics' ); ?></th>
+											<th style="width:24%;"><?php esc_html_e( 'Nguồn AI trích dẫn', 'seo-web-analytics' ); ?></th>
+											<th style="width:26%;"><?php esc_html_e( 'Trích đoạn câu trả lời', 'seo-web-analytics' ); ?></th>
+										</tr>
+									</thead>
+									<tbody id="swa-geo-vis-tbody">
+										<tr><td colspan="6"><?php esc_html_e( 'Nhập Prompt và bấm "Kiểm tra AI Visibility" để xem kết quả.', 'seo-web-analytics' ); ?></td></tr>
+									</tbody>
+								</table>
+							</div>
+						</div>
+
+						<div class="swa-opp-card" style="grid-column: 1 / -1;">
+							<div class="swa-opp-card__head">
+								<h3><?php esc_html_e( 'Bảng xếp hạng Nguồn được AI trích dẫn nhiều nhất (Brand vs Đối thủ)', 'seo-web-analytics' ); ?></h3>
+							</div>
+							<div id="swa-geo-domains-list" class="swa-opp-list"></div>
+						</div>
+					</div>
+				</div>
+
+				<?php self::render_geo_phase4_section(); ?>
+			</div>
+
+			<?php endif; ?>
+							</td>
+						</tr>
+						<tr>
+							<th><?php esc_html_e( 'Tự động đồng bộ hàng ngày', 'seo-web-analytics' ); ?></th>
+							<td>
+								<label>
+									<input type="checkbox" name="swa_auto_sync_enabled" value="1" <?php checked( $auto_sync ); ?> />
+									<?php esc_html_e( 'Bật WP-Cron tự động kéo dữ liệu GSC & GA4 mỗi ngày một lần', 'seo-web-analytics' ); ?>
+								</label>
+							</td>
+						</tr>
+						<tr>
+							<th><label for="swa_psi_api_key"><?php esc_html_e( 'PageSpeed Insights API Key (Tuỳ chọn)', 'seo-web-analytics' ); ?></label></th>
+							<td>
+								<input type="text" id="swa_psi_api_key" name="swa_psi_api_key" class="regular-text"
+									value="<?php echo esc_attr( (string) get_option( 'swa_psi_api_key', '' ) ); ?>"
+									placeholder="AIzaSy..." />
+								<p class="description"><?php esc_html_e( 'Dùng cho Tab 08 (Core Web Vitals: LCP, INP, CLS). Có thể để trống để dùng hạn mức miễn phí mặc định hoặc nhập API Key từ Google Cloud để ổn định hơn.', 'seo-web-analytics' ); ?></p>
+							</td>
+						</tr>
+						<tr>
+							<th><label for="swa_gemini_api_key"><?php esc_html_e( 'Google Gemini API Key (GEO Phase 2)', 'seo-web-analytics' ); ?></label></th>
+							<td>
+								<input type="password" id="swa_gemini_api_key" name="swa_gemini_api_key" class="regular-text"
+									value="<?php echo esc_attr( (string) get_option( 'swa_gemini_api_key', '' ) ); ?>"
+									placeholder="AIzaSy..." />
+								<p class="description"><?php esc_html_e( 'Dùng cho Tab 09 (GEO Phase 2): gọi Gemini 3.5 Flash Lite kèm Google Search Grounding để kiểm tra Brand Mention & Citations.', 'seo-web-analytics' ); ?></p>
+							</td>
+						</tr>
+						<tr>
+							<th><label for="swa_perplexity_api_key"><?php esc_html_e( 'Perplexity Sonar API Key (Tuỳ chọn)', 'seo-web-analytics' ); ?></label></th>
+							<td>
+								<input type="password" id="swa_perplexity_api_key" name="swa_perplexity_api_key" class="regular-text"
+									value="<?php echo esc_attr( (string) get_option( 'swa_perplexity_api_key', '' ) ); ?>"
+									placeholder="pplx-..." />
+								<p class="description"><?php esc_html_e( 'Dùng thay thế hoặc dự phòng nếu chưa có Gemini API Key.', 'seo-web-analytics' ); ?></p>
+							</td>
+						</tr>
+					</table>
+
+					<div style="display:flex; gap:12px; align-items:center; margin-top:12px;">
+						<?php submit_button( __( 'Lưu cấu hình', 'seo-web-analytics' ), 'primary', 'submit', false ); ?>
+						<button type="button" id="swa-test-conn-btn" class="button button-secondary">
+							<?php esc_html_e( 'Test Connection (Kiểm tra xác thực Google)', 'seo-web-analytics' ); ?>
+						</button>
+						<span id="swa-test-conn-result"></span>
+					</div>
+				</form>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * AJAX: Test Google Service Account connection.
+	 */
+	public static function ajax_test_connection(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$token = SWA_Google_Auth::get_access_token( 0 );
+		if ( is_wp_error( $token ) ) {
+			wp_send_json_error( array( 'message' => $token->get_error_message() ) );
+		}
+
+		$creds = SWA_Google_Auth::get_credentials( 0 );
+		wp_send_json_success(
+			array(
+				'message' => sprintf(
+					/* translators: %s: service account email */
+					__( 'Kết nối thành công! Đã lấy OAuth2 Token cho %s.', 'seo-web-analytics' ),
+					$creds['client_email'] ?? ''
+				),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Sync data for selected site (or all sites).
+	 */
+	public static function ajax_sync_data(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		$days    = isset( $_POST['days'] ) ? max( 14, min( 180, absint( $_POST['days'] ) * 2 ) ) : 60;
+
+		if ( $site_id > 0 ) {
+			$res = SWA_Sync::sync_site( $site_id, $days );
+			if ( is_wp_error( $res ) ) {
+				wp_send_json_error( array( 'message' => $res->get_error_message() ) );
+			}
+			wp_send_json_success( $res );
+		}
+
+		$results = SWA_Sync::sync_all_sites( $days );
+		$warnings = array();
+		$total    = 0;
+		foreach ( $results as $sid => $r ) {
+			if ( is_wp_error( $r ) ) {
+				$warnings[] = get_the_title( $sid ) . ': ' . $r->get_error_message();
+			} else {
+				$total += (int) ( $r['synced_rows'] ?? 0 );
+				if ( ! empty( $r['warnings'] ) ) {
+					$warnings = array_merge( $warnings, $r['warnings'] );
+				}
+			}
+		}
+
+		wp_send_json_success(
+			array(
+				'synced_rows' => $total,
+				'warnings'    => $warnings,
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Get Overview KPIs, Daily Trend, and Landing Page Performance (Groups A-E).
+	 */
+	public static function ajax_get_dashboard_data(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		$days    = isset( $_POST['days'] ) ? max( 7, min( 90, absint( $_POST['days'] ) ) ) : 28;
+
+		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$start_date = gmdate( 'Y-m-d', strtotime( '-' . $days . ' days' ) );
+		$prev_end   = gmdate( 'Y-m-d', strtotime( $start_date . ' -1 day' ) );
+		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -' . ( $days - 1 ) . ' days' ) );
+
+		$curr_kpis = SWA_DB::get_overview_kpis( $site_id, $start_date, $end_date );
+		$prev_kpis = SWA_DB::get_overview_kpis( $site_id, $prev_start, $prev_end );
+
+		$deltas = array(
+			'clicks'          => SWA_Sync::pct_change( $curr_kpis['clicks'], $prev_kpis['clicks'] ),
+			'impressions'     => SWA_Sync::pct_change( $curr_kpis['impressions'], $prev_kpis['impressions'] ),
+			'ctr'             => round( $curr_kpis['ctr'] - $prev_kpis['ctr'], 2 ),
+			'position'        => round( $prev_kpis['position'] - $curr_kpis['position'], 1 ), // Positive = rank improved
+			'sessions'        => SWA_Sync::pct_change( $curr_kpis['sessions'], $prev_kpis['sessions'] ),
+			'engaged'         => SWA_Sync::pct_change( $curr_kpis['engaged_sessions'], $prev_kpis['engaged_sessions'] ),
+			'engagement_rate' => round( $curr_kpis['engagement_rate'] - $prev_kpis['engagement_rate'], 2 ),
+			'key_events'      => SWA_Sync::pct_change( $curr_kpis['key_events'], $prev_kpis['key_events'] ),
+		);
+
+		$daily_trend = SWA_DB::get_daily_trend( $site_id, $start_date, $end_date, 0 );
+		$raw_links   = SWA_DB::get_links_performance( $site_id, $start_date, $end_date, $prev_start, $prev_end );
+
+		$group_counts  = array( 'ALL' => 0, 'A' => 0, 'B' => 0, 'C' => 0, 'D' => 0, 'E' => 0, 'S' => 0 );
+		$landing_pages = array();
+
+		foreach ( $raw_links as $row ) {
+			$cls         = SWA_Sync::classify_url( $row );
+			$clicks      = (int) $row['curr_clicks'];
+			$impressions = (int) $row['curr_impressions'];
+			$sessions    = (int) $row['curr_sessions'];
+			$engaged     = (int) $row['curr_engaged_sessions'];
+
+			$group_counts['ALL']++;
+			if ( isset( $group_counts[ $cls['code'] ] ) ) {
+				$group_counts[ $cls['code'] ]++;
+			}
+
+			$prev_clicks      = (int) $row['prev_clicks'];
+			$prev_impressions = (int) $row['prev_impressions'];
+			$prev_position    = round( (float) $row['prev_position'], 1 );
+			$curr_position    = round( (float) $row['curr_position'], 1 );
+			$prev_sessions    = (int) $row['prev_sessions'];
+
+			$landing_pages[] = array(
+				'id'                => (int) $row['id'],
+				'site_id'           => (int) $row['site_id'],
+				'url'               => $row['url'],
+				'path'              => $row['path'],
+				'clicks'            => $clicks,
+				'clicks_delta'      => SWA_Sync::pct_change( $clicks, $prev_clicks ),
+				'clicks_diff'       => $clicks - $prev_clicks,
+				'impressions'       => $impressions,
+				'impressions_delta' => SWA_Sync::pct_change( $impressions, $prev_impressions ),
+				'impressions_diff'  => $impressions - $prev_impressions,
+				'ctr'               => $impressions > 0 ? round( ( $clicks / $impressions ) * 100, 2 ) : 0.0,
+				'position'          => $curr_position,
+				'position_diff'     => ( $curr_position > 0 && $prev_position > 0 ) ? round( $prev_position - $curr_position, 1 ) : 0.0,
+				'sessions'          => $sessions,
+				'sessions_delta'    => SWA_Sync::pct_change( $sessions, $prev_sessions ),
+				'sessions_diff'     => $sessions - $prev_sessions,
+				'engagement_rate'   => $sessions > 0 ? round( ( $engaged / $sessions ) * 100, 1 ) : 0.0,
+				'avg_time'          => round( (float) $row['curr_avg_time'], 1 ),
+				'key_events'        => (int) $row['curr_key_events'],
+				'conv_rate'         => $sessions > 0 ? round( ( (int) $row['curr_key_events'] / $sessions ) * 100, 2 ) : 0.0,
+				'revenue'           => round( (float) $row['curr_revenue'], 2 ),
+				'group_code'        => $cls['code'],
+				'group_label'       => $cls['label'],
+				'group_reason'      => $cls['reason'],
+			);
+		}
+
+		$raw_queries = SWA_DB::get_site_queries( $site_id, $days );
+		$query_pages = array();
+		foreach ( $raw_queries as $qr ) {
+			$qh = $qr['query_hash'];
+			$ph = $qr['page_hash'];
+			if ( ! isset( $query_pages[ $qh ] ) ) {
+				$query_pages[ $qh ] = array();
+			}
+			$query_pages[ $qh ][ $ph ] = array(
+				'page_url'    => $qr['page_url'],
+				'clicks'      => (int) $qr['curr_clicks'],
+				'impressions' => (int) $qr['curr_impressions'],
+				'position'    => round( (float) $qr['curr_position'], 1 ),
+			);
+		}
+
+		$bucket_counts = array(
+			'ALL'      => 0,
+			'top1_3'   => 0,
+			'top4_10'  => 0,
+			'top11_20' => 0,
+			'top21_50' => 0,
+			'low_ctr'  => 0,
+			'dropped'  => 0,
+			'cannibal' => 0,
+		);
+
+		$queries_out   = array();
+		$opp_page2     = array();
+		$opp_top10     = array();
+		$opp_low_ctr   = array();
+		$opp_content_gap = array();
+		$opp_cannibal  = array();
+		$seen_cannibal = array();
+
+		$intent_weights = array(
+			'transactional' => 3.0,
+			'commercial'    => 2.2,
+			'navigational'  => 1.2,
+			'informational' => 1.0,
+		);
+
+		foreach ( $raw_queries as $qr ) {
+			$qh          = $qr['query_hash'];
+			$is_cannibal = isset( $query_pages[ $qh ] ) && count( $query_pages[ $qh ] ) >= 2;
+			$buckets     = SWA_Sync::get_query_buckets( $qr );
+			if ( $is_cannibal ) {
+				$buckets[] = 'cannibal';
+			}
+
+			$bucket_counts['ALL']++;
+			foreach ( $buckets as $b ) {
+				if ( isset( $bucket_counts[ $b ] ) ) {
+					$bucket_counts[ $b ]++;
+				}
+			}
+
+			$c_clicks = (int) $qr['curr_clicks'];
+			$p_clicks = (int) $qr['prev_clicks'];
+			$c_impr   = (int) $qr['curr_impressions'];
+			$p_impr   = (int) $qr['prev_impressions'];
+			$c_pos    = round( (float) $qr['curr_position'], 1 );
+			$p_pos    = round( (float) $qr['prev_position'], 1 );
+			$intent   = (string) $qr['intent'];
+			$i_weight = $intent_weights[ $intent ] ?? 1.0;
+			$pos_prox = $c_pos > 0 ? max( 0.3, min( 2.0, 22.0 / max( 3.0, $c_pos ) ) ) : 0.5;
+			$p_score  = round( log10( max( 10, $c_impr ) ) * $i_weight * $pos_prox * 10, 1 );
+
+			$item = array(
+				'query'            => $qr['query'],
+				'intent'           => $intent,
+				'priority_score'   => $p_score,
+				'page_url'         => $qr['page_url'],
+				'page_path'        => SWA_Sync::normalize_path( $qr['page_url'] ),
+				'clicks'           => $c_clicks,
+				'clicks_delta'     => SWA_Sync::pct_change( $c_clicks, $p_clicks ),
+				'clicks_diff'      => $c_clicks - $p_clicks,
+				'impressions'      => $c_impr,
+				'impressions_diff' => $c_impr - $p_impr,
+				'ctr'              => round( (float) $qr['curr_ctr'], 2 ),
+				'position'         => $c_pos,
+				'position_diff'    => ( $c_pos > 0 && $p_pos > 0 ) ? round( $p_pos - $c_pos, 1 ) : 0.0,
+				'buckets'          => $buckets,
+				'is_cannibal'      => $is_cannibal,
+				'competing_count'  => isset( $query_pages[ $qh ] ) ? count( $query_pages[ $qh ] ) : 1,
+			);
+			$queries_out[] = $item;
+
+			if ( in_array( 'top11_20', $buckets, true ) && $c_impr >= 50 ) {
+				$opp_page2[] = $item;
+			}
+			if ( in_array( 'top4_10', $buckets, true ) && $c_impr >= 50 ) {
+				$opp_top10[] = $item;
+			}
+			if ( in_array( 'low_ctr', $buckets, true ) ) {
+				$opp_low_ctr[] = $item;
+			}
+			// Content Gap: Query with >= 50 impressions ranking deep (> 20) OR ranking on generic root '/' for non-navigational query.
+			if ( $c_impr >= 50 && ( $c_pos > 20.0 || ( '/' === $item['page_path'] && 'navigational' !== $intent && $c_pos > 10.0 ) ) ) {
+				$opp_content_gap[] = $item;
+			}
+			if ( $is_cannibal && ! isset( $seen_cannibal[ $qh ] ) && count( $opp_cannibal ) < 15 ) {
+				$seen_cannibal[ $qh ] = true;
+				$opp_cannibal[]       = array(
+					'query'          => $qr['query'],
+					'priority_score' => $p_score,
+					'urls'           => array_values( $query_pages[ $qh ] ),
+				);
+			}
+		}
+
+		$sort_by_score = static fn( $a, $b ) => $b['priority_score'] <=> $a['priority_score'];
+		usort( $opp_page2, $sort_by_score );
+		usort( $opp_top10, $sort_by_score );
+		usort( $opp_low_ctr, $sort_by_score );
+		usort( $opp_content_gap, $sort_by_score );
+		usort( $opp_cannibal, $sort_by_score );
+
+		$opp_declining = array_values(
+			array_filter( $landing_pages, static fn( $lp ) => 'C' === $lp['group_code'] )
+		);
+		$opp_growth = array_values(
+			array_filter( $landing_pages, static fn( $lp ) => 'A' === $lp['group_code'] )
+		);
+		$opp_conv_gap = array_values(
+			array_filter( $landing_pages, static fn( $lp ) => 'D' === $lp['group_code'] )
+		);
+
+		$lp_by_url = array();
+		foreach ( $landing_pages as $lp ) {
+			$lp_by_url[ SWA_Sync::normalize_path( $lp['url'] ) ] = $lp;
+		}
+
+		$raw_actions = SWA_DB::get_actions( $site_id );
+		$needs_refresh = empty( $raw_actions );
+		if ( ! $needs_refresh ) {
+			foreach ( $raw_actions as $ra ) {
+				if ( 'todo' === $ra['status'] && false !== strpos( (string) $ra['solution'], 'Kiểm tra Tab 03' ) ) {
+					$needs_refresh = true;
+					break;
+				}
+			}
+		}
+		if ( $needs_refresh && ( ! empty( $landing_pages ) || ! empty( $raw_queries ) ) ) {
+			SWA_Sync::auto_generate_actions( $site_id, $days );
+			$raw_actions = SWA_DB::get_actions( $site_id );
+		}
+		$priority_counts = array( 'ALL' => 0, 'P1' => 0, 'P2' => 0, 'P3' => 0, 'P4' => 0 );
+		$actions_out     = array();
+
+		foreach ( $raw_actions as $act ) {
+			$priority_counts['ALL']++;
+			if ( isset( $priority_counts[ $act['priority'] ] ) ) {
+				$priority_counts[ $act['priority'] ]++;
+			}
+
+			$baseline = json_decode( (string) $act['baseline_json'], true );
+			if ( ! is_array( $baseline ) ) {
+				$baseline = array();
+			}
+
+			$current_snap = array();
+			if ( ! empty( $act['target_url'] ) ) {
+				$norm_p = SWA_Sync::normalize_path( $act['target_url'] );
+				if ( isset( $lp_by_url[ $norm_p ] ) ) {
+					$lp           = $lp_by_url[ $norm_p ];
+					$current_snap = array(
+						'clicks'   => $lp['clicks'],
+						'position' => $lp['position'],
+						'sessions' => $lp['sessions'],
+					);
+				}
+			}
+
+			$actions_out[] = array(
+				'id'            => (int) $act['id'],
+				'site_id'       => (int) $act['site_id'],
+				'priority'      => $act['priority'],
+				'status'        => $act['status'],
+				'title'         => $act['title'],
+				'evidence'      => $act['evidence'],
+				'target_url'    => $act['target_url'],
+				'target_query'  => $act['target_query'],
+				'cause'              => $act['cause'],
+				'solution'           => $act['solution'],
+				'expected_kpi'       => $act['expected_kpi'],
+				'measurement_method' => $act['measurement_method'] ?? '',
+				'baseline'           => $baseline,
+				'current_snap'  => $current_snap,
+				'created_at'    => $act['created_at'],
+				'completed_at'  => $act['completed_at'],
+			);
+		}
+
+		// Compute GA4 Behavior & Conversion insights (6 Key Questions).
+		$fast_exit = array_values(
+			array_filter(
+				$landing_pages,
+				static function ( $lp ) {
+					return $lp['sessions'] >= 10 && ( $lp['engagement_rate'] < 45.0 || $lp['avg_time'] < 30.0 );
+				}
+			)
+		);
+		usort( $fast_exit, static fn( $a, $b ) => $b['sessions'] <=> $a['sessions'] );
+
+		$hidden_gems = array_values(
+			array_filter(
+				$landing_pages,
+				static function ( $lp ) {
+					return $lp['sessions'] > 0 && $lp['sessions'] < 30 && ( $lp['engagement_rate'] >= 60.0 || $lp['avg_time'] >= 60.0 );
+				}
+			)
+		);
+		usort( $hidden_gems, static fn( $a, $b ) => $b['engagement_rate'] <=> $a['engagement_rate'] );
+
+		$top_converting = array_values(
+			array_filter(
+				$landing_pages,
+				static function ( $lp ) {
+					return $lp['key_events'] > 0 || $lp['revenue'] > 0;
+				}
+			)
+		);
+		usort(
+			$top_converting,
+			static function ( $a, $b ) {
+				if ( $b['key_events'] !== $a['key_events'] ) {
+					return $b['key_events'] <=> $a['key_events'];
+				}
+				return $b['conv_rate'] <=> $a['conv_rate'];
+			}
+		);
+
+		$behavior_sites = $site_id > 0 ? array( $site_id ) : get_posts(
+			array(
+				'post_type'      => SWA_CPT::POST_TYPE,
+				'post_status'    => 'publish',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+			)
+		);
+
+		$devices_agg = array();
+		$events_agg  = array();
+		foreach ( $behavior_sites as $bs_id ) {
+			$raw_b = get_post_meta( (int) $bs_id, '_swa_ga4_behavior_' . $days, true );
+			$dec_b = is_string( $raw_b ) ? json_decode( $raw_b, true ) : array();
+			if ( ! is_array( $dec_b ) ) {
+				continue;
+			}
+			foreach ( $dec_b['devices'] ?? array() as $d ) {
+				$cat = strtolower( (string) ( $d['deviceCategory'] ?? 'unknown' ) );
+				if ( ! isset( $devices_agg[ $cat ] ) ) {
+					$devices_agg[ $cat ] = array(
+						'device'           => $cat,
+						'sessions'         => 0,
+						'engaged_sessions' => 0,
+						'weighted_time'    => 0.0,
+						'key_events'       => 0,
+						'revenue'          => 0.0,
+					);
+				}
+				$s = (int) ( $d['sessions'] ?? 0 );
+				$devices_agg[ $cat ]['sessions']         += $s;
+				$devices_agg[ $cat ]['engaged_sessions'] += (int) ( $d['engaged_sessions'] ?? 0 );
+				$devices_agg[ $cat ]['weighted_time']    += $s * (float) ( $d['avg_engagement_time'] ?? 0 );
+				$devices_agg[ $cat ]['key_events']       += (int) ( $d['key_events'] ?? 0 );
+				$devices_agg[ $cat ]['revenue']          += (float) ( $d['revenue'] ?? 0 );
+			}
+			foreach ( $dec_b['events'] ?? array() as $ev ) {
+				$ename = (string) ( $ev['event_name'] ?? '' );
+				if ( '' === $ename ) {
+					continue;
+				}
+				if ( ! isset( $events_agg[ $ename ] ) ) {
+					$events_agg[ $ename ] = array(
+						'event_name'  => $ename,
+						'event_count' => 0,
+						'users'       => 0,
+						'key_events'  => 0,
+					);
+				}
+				$events_agg[ $ename ]['event_count'] += (int) ( $ev['event_count'] ?? 0 );
+				$events_agg[ $ename ]['users']       += (int) ( $ev['users'] ?? 0 );
+				$events_agg[ $ename ]['key_events']  += (int) ( $ev['key_events'] ?? 0 );
+			}
+		}
+
+		$devices_out = array();
+		foreach ( $devices_agg as $d ) {
+			$s             = $d['sessions'];
+			$devices_out[] = array(
+				'device'          => ucfirst( $d['device'] ),
+				'sessions'        => $s,
+				'engagement_rate' => $s > 0 ? round( ( $d['engaged_sessions'] / $s ) * 100, 1 ) : 0.0,
+				'avg_time'        => $s > 0 ? round( $d['weighted_time'] / $s, 1 ) : 0.0,
+				'key_events'      => $d['key_events'],
+				'conv_rate'       => $s > 0 ? round( ( $d['key_events'] / $s ) * 100, 2 ) : 0.0,
+				'revenue'         => round( $d['revenue'], 2 ),
+			);
+		}
+		usort( $devices_out, static fn( $a, $b ) => $b['sessions'] <=> $a['sessions'] );
+
+		$events_out = array_values( $events_agg );
+		usort( $events_out, static fn( $a, $b ) => $b['event_count'] <=> $a['event_count'] );
+
+		// Build Content Performance, Topic Clusters & load cached On-page Content Audit.
+		$content_performance = SWA_Content::build_content_performance( $landing_pages, $queries_out );
+		$content_clusters    = SWA_Content::build_topic_clusters( $landing_pages, $queries_out );
+		$content_audit    = array();
+		$audit_at         = '';
+		foreach ( $behavior_sites as $bs_id ) {
+			$raw_a = get_post_meta( (int) $bs_id, '_swa_content_audit', true );
+			$dec_a = is_string( $raw_a ) ? json_decode( $raw_a, true ) : array();
+			if ( is_array( $dec_a ) && ! empty( $dec_a ) ) {
+				$content_audit = array_merge( $content_audit, $dec_a );
+			}
+			if ( '' === $audit_at ) {
+				$audit_at = (string) get_post_meta( (int) $bs_id, '_swa_content_audit_at', true );
+			}
+		}
+
+		$tech_audit     = array();
+		$geo_audit      = array();
+		$geo_prompts      = array();
+		$geo_visibility   = array();
+		$geo_phase4_audit = array();
+		$geo_crawl_report = array();
+		if ( ! empty( $behavior_sites ) ) {
+			$first_sid = (int) $behavior_sites[0];
+			$raw_t     = get_post_meta( $first_sid, '_swa_technical_audit', true );
+			$dec_t     = is_string( $raw_t ) ? json_decode( $raw_t, true ) : array();
+			if ( is_array( $dec_t ) ) {
+				$tech_audit = $dec_t;
+			}
+			$raw_g = get_post_meta( $first_sid, '_swa_geo_audit', true );
+			$dec_g = is_string( $raw_g ) ? json_decode( $raw_g, true ) : array();
+			if ( is_array( $dec_g ) ) {
+				$geo_audit = $dec_g;
+			}
+			$raw_gp = get_post_meta( $first_sid, '_swa_geo_prompts', true );
+			$dec_gp = is_string( $raw_gp ) ? json_decode( $raw_gp, true ) : array();
+			if ( is_array( $dec_gp ) ) {
+				$geo_prompts = $dec_gp;
+			}
+			$raw_gv = get_post_meta( $first_sid, '_swa_geo_visibility', true );
+			$dec_gv = is_string( $raw_gv ) ? json_decode( $raw_gv, true ) : array();
+			if ( is_array( $dec_gv ) ) {
+				$geo_visibility = $dec_gv;
+			}
+			$raw_p4 = get_post_meta( $first_sid, '_swa_geo_phase4_audit', true );
+			$dec_p4 = is_string( $raw_p4 ) ? json_decode( $raw_p4, true ) : array();
+			if ( is_array( $dec_p4 ) ) {
+				$geo_phase4_audit = $dec_p4;
+			}
+			$geo_crawl_report = SWA_GEO::get_crawl_report( $first_sid, $days );
+		}
+
+		$ai_ref_agg = array();
+		foreach ( $behavior_sites as $bs_id ) {
+			$raw_ai = get_post_meta( (int) $bs_id, '_swa_ga4_ai_referral_' . $days, true );
+			$dec_ai = is_string( $raw_ai ) ? json_decode( $raw_ai, true ) : array();
+			if ( ! is_array( $dec_ai ) ) {
+				continue;
+			}
+			foreach ( $dec_ai as $ar ) {
+				$src = (string) ( $ar['source'] ?? '' );
+				if ( '' === $src ) {
+					continue;
+				}
+				if ( ! isset( $ai_ref_agg[ $src ] ) ) {
+					$ai_ref_agg[ $src ] = array(
+						'source'     => $src,
+						'sessions'   => 0,
+						'engaged'    => 0,
+						'key_events' => 0,
+						'revenue'    => 0.0,
+					);
+				}
+				$ai_ref_agg[ $src ]['sessions']   += (int) ( $ar['sessions'] ?? 0 );
+				$ai_ref_agg[ $src ]['engaged']    += (int) ( $ar['engaged'] ?? 0 );
+				$ai_ref_agg[ $src ]['key_events'] += (int) ( $ar['key_events'] ?? 0 );
+				$ai_ref_agg[ $src ]['revenue']    += (float) ( $ar['revenue'] ?? 0 );
+			}
+		}
+		$ai_ref_out = array();
+		foreach ( $ai_ref_agg as $ar ) {
+			$s            = $ar['sessions'];
+			$ai_ref_out[] = array(
+				'source'          => $ar['source'],
+				'sessions'        => $s,
+				'engagement_rate' => $s > 0 ? round( ( $ar['engaged'] / $s ) * 100, 1 ) : 0.0,
+				'key_events'      => $ar['key_events'],
+				'revenue'         => round( $ar['revenue'], 2 ),
+			);
+		}
+		usort( $ai_ref_out, static fn( $a, $b ) => $b['sessions'] <=> $a['sessions'] );
+
+		$annotations = get_option( 'swa_annotations', array() );
+		if ( ! is_array( $annotations ) ) {
+			$annotations = array();
+		}
+
+		wp_send_json_success(
+			array(
+				'period'          => array( 'start' => $start_date, 'end' => $end_date ),
+				'kpis'            => $curr_kpis,
+				'prev_kpis'       => $prev_kpis,
+				'deltas'          => $deltas,
+				'trend'           => $daily_trend,
+				'landing_pages'   => $landing_pages,
+				'group_counts'    => $group_counts,
+				'queries'         => $queries_out,
+				'bucket_counts'   => $bucket_counts,
+				'opportunities'   => array(
+					'low_ctr'     => array_slice( $opp_low_ctr, 0, 15 ),
+					'page2_wins'  => array_slice( $opp_page2, 0, 15 ),
+					'top10_wins'  => array_slice( $opp_top10, 0, 15 ),
+					'content_gap' => array_slice( $opp_content_gap, 0, 15 ),
+					'growth'      => array_slice( $opp_growth, 0, 15 ),
+					'conv_gap'    => array_slice( $opp_conv_gap, 0, 15 ),
+					'cannibal'    => $opp_cannibal,
+					'declining'   => array_slice( $opp_declining, 0, 15 ),
+				),
+				'actions'         => $actions_out,
+				'priority_counts' => $priority_counts,
+				'behavior'        => array(
+					'fast_exit'      => array_slice( $fast_exit, 0, 15 ),
+					'hidden_gems'    => array_slice( $hidden_gems, 0, 15 ),
+					'top_converting' => array_slice( $top_converting, 0, 15 ),
+					'devices'        => $devices_out,
+					'events'         => array_slice( $events_out, 0, 25 ),
+				),
+				'content_performance' => $content_performance,
+				'content_clusters'    => $content_clusters,
+				'content_audit'       => $content_audit,
+				'content_audit_at'    => $audit_at,
+				'technical_audit'     => $tech_audit,
+				'annotations'         => array_values( $annotations ),
+				'ai_referral'         => $ai_ref_out,
+				'geo_audit'           => $geo_audit,
+				'geo_prompts'         => $geo_prompts,
+				'geo_visibility'      => $geo_visibility,
+				'geo_phase4_audit'    => $geo_phase4_audit,
+				'geo_crawl_report'    => $geo_crawl_report,
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Get daily trend for a specific tracked link_id.
+	 */
+	public static function ajax_get_url_trend(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$link_id = isset( $_POST['link_id'] ) ? absint( $_POST['link_id'] ) : 0;
+		$days    = isset( $_POST['days'] ) ? max( 7, min( 90, absint( $_POST['days'] ) ) ) : 28;
+
+		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$start_date = gmdate( 'Y-m-d', strtotime( '-' . $days . ' days' ) );
+
+		$trend = SWA_DB::get_daily_trend( 0, $start_date, $end_date, $link_id );
+		wp_send_json_success( array( 'trend' => $trend ) );
+	}
+
+	/**
+	 * AJAX: Save (Create/Update) an SEO Action Plan task.
+	 */
+	public static function ajax_save_action(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$title = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : '';
+		if ( '' === $title ) {
+			wp_send_json_error( array( 'message' => __( 'Vui lòng nhập vấn đề phát hiện.', 'seo-web-analytics' ) ) );
+		}
+
+		$id = SWA_DB::save_action(
+			array(
+				'id'            => isset( $_POST['id'] ) ? absint( $_POST['id'] ) : 0,
+				'site_id'       => isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0,
+				'priority'      => isset( $_POST['priority'] ) ? sanitize_text_field( wp_unslash( $_POST['priority'] ) ) : 'P2',
+				'status'        => isset( $_POST['status'] ) ? sanitize_text_field( wp_unslash( $_POST['status'] ) ) : 'todo',
+				'title'         => $title,
+				'evidence'      => isset( $_POST['evidence'] ) ? sanitize_textarea_field( wp_unslash( $_POST['evidence'] ) ) : '',
+				'target_url'    => isset( $_POST['target_url'] ) ? esc_url_raw( wp_unslash( $_POST['target_url'] ) ) : '',
+				'target_query'  => isset( $_POST['target_query'] ) ? sanitize_text_field( wp_unslash( $_POST['target_query'] ) ) : '',
+				'cause'         => isset( $_POST['cause'] ) ? sanitize_textarea_field( wp_unslash( $_POST['cause'] ) ) : '',
+				'solution'           => isset( $_POST['solution'] ) ? sanitize_textarea_field( wp_unslash( $_POST['solution'] ) ) : '',
+				'expected_kpi'       => isset( $_POST['expected_kpi'] ) ? sanitize_text_field( wp_unslash( $_POST['expected_kpi'] ) ) : '',
+				'measurement_method' => isset( $_POST['measurement_method'] ) ? sanitize_textarea_field( wp_unslash( $_POST['measurement_method'] ) ) : '',
+				'baseline_json'      => isset( $_POST['baseline_json'] ) ? wp_unslash( $_POST['baseline_json'] ) : '',
+			)
+		);
+
+		wp_send_json_success( array( 'id' => $id ) );
+	}
+
+	/**
+	 * AJAX: Update Action Plan task status.
+	 */
+	public static function ajax_update_action_status(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$id     = isset( $_POST['id'] ) ? absint( $_POST['id'] ) : 0;
+		$status = isset( $_POST['status'] ) ? sanitize_text_field( wp_unslash( $_POST['status'] ) ) : '';
+		$ok     = SWA_DB::update_action_status( $id, $status );
+
+		if ( ! $ok ) {
+			wp_send_json_error( array( 'message' => __( 'Không thể cập nhật trạng thái.', 'seo-web-analytics' ) ) );
+		}
+		wp_send_json_success();
+	}
+
+	/**
+	 * AJAX: Delete Action Plan task.
+	 */
+	public static function ajax_delete_action(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$id = isset( $_POST['id'] ) ? absint( $_POST['id'] ) : 0;
+		SWA_DB::delete_action( $id );
+		wp_send_json_success();
+	}
+
+	/**
+	 * AJAX: Auto-synthesize P1-P4 Action Plan tasks from current GSC/GA4 data.
+	 */
+	public static function ajax_auto_generate_actions(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		$days    = isset( $_POST['days'] ) ? max( 7, min( 90, absint( $_POST['days'] ) ) ) : 28;
+		$created = SWA_Sync::auto_generate_actions( $site_id, $days );
+
+		wp_send_json_success(
+			array(
+				'created' => $created,
+				'message' => sprintf(
+					/* translators: %d: number of created tasks */
+					__( 'Đã tổng hợp tự động %d nhiệm vụ SEO mới theo khung P1–P4.', 'seo-web-analytics' ),
+					$created
+				),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Run On-page Content & Structure Audit for a site (or all sites).
+	 */
+	public static function ajax_run_content_audit(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		$sites   = $site_id > 0 ? array( $site_id ) : get_posts(
+			array(
+				'post_type'      => SWA_CPT::POST_TYPE,
+				'post_status'    => 'publish',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+			)
+		);
+
+		$total = 0;
+		foreach ( $sites as $sid ) {
+			$res    = SWA_Content::audit_site_urls( (int) $sid, 25 );
+			$total += count( $res );
+		}
+
+		wp_send_json_success(
+			array(
+				'audited' => $total,
+				'message' => sprintf(
+					/* translators: %d: number of audited URLs */
+					__( 'Đã quét xong cấu trúc On-page cho %d URL.', 'seo-web-analytics' ),
+					$total
+				),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Run Technical SEO & Core Web Vitals Audit.
+	 */
+	public static function ajax_run_technical_audit(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có Domain nào để kiểm tra.', 'seo-web-analytics' ) ) );
+		}
+
+		$res = SWA_Technical::audit_site( $site_id, 10 );
+		wp_send_json_success(
+			array(
+				'audit'   => $res,
+				'message' => __( 'Đã hoàn tất quét Technical SEO & Core Web Vitals.', 'seo-web-analytics' ),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Save a timeline annotation (Technical/Content/Google Update).
+	 */
+	public static function ajax_save_annotation(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$date  = isset( $_POST['date'] ) ? sanitize_text_field( wp_unslash( $_POST['date'] ) ) : '';
+		$type  = isset( $_POST['type'] ) ? sanitize_text_field( wp_unslash( $_POST['type'] ) ) : 'Technical';
+		$title = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : '';
+
+		if ( '' === $date || '' === $title ) {
+			wp_send_json_error( array( 'message' => __( 'Vui lòng nhập ngày và mô tả sự kiện.', 'seo-web-analytics' ) ) );
+		}
+
+		$list = get_option( 'swa_annotations', array() );
+		if ( ! is_array( $list ) ) {
+			$list = array();
+		}
+
+		$list[] = array(
+			'id'    => uniqid( 'ann_', true ),
+			'date'  => $date,
+			'type'  => $type,
+			'title' => $title,
+		);
+
+		usort( $list, static fn( $a, $b ) => strcmp( $b['date'], $a['date'] ) );
+		update_option( 'swa_annotations', $list );
+		wp_send_json_success();
+	}
+
+	/**
+	 * AJAX: Delete a timeline annotation.
+	 */
+	public static function ajax_delete_annotation(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$id   = isset( $_POST['id'] ) ? sanitize_text_field( wp_unslash( $_POST['id'] ) ) : '';
+		$list = get_option( 'swa_annotations', array() );
+		if ( is_array( $list ) ) {
+			$list = array_values( array_filter( $list, static fn( $item ) => ( $item['id'] ?? '' ) !== $id ) );
+			update_option( 'swa_annotations', $list );
+		}
+		wp_send_json_success();
+	}
+
+	/**
+	 * AJAX: Run AI Search & GEO Readiness Audit.
+	 */
+	public static function ajax_run_geo_audit(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có Domain nào để kiểm tra.', 'seo-web-analytics' ) ) );
+		}
+
+		$offset = isset( $_POST['offset'] ) ? absint( $_POST['offset'] ) : 0;
+		$batch  = SWA_GEO::audit_site_batch( $site_id, $offset, 10 );
+
+		wp_send_json_success(
+			array(
+				'processed' => $batch['processed'],
+				'total'     => $batch['total'],
+				'done'      => $batch['done'],
+				'message'   => sprintf(
+					/* translators: %d: total audited URLs */
+					__( 'Đã hoàn tất quét GEO Readiness cho %d URL (đã tự động đẩy đề xuất vào Tab 05).', 'seo-web-analytics' ),
+					$batch['processed']
+				),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Run GEO Phase 2 AI Visibility & Citation check for target prompts.
+	 */
+	public static function ajax_run_geo_visibility(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có Domain nào để kiểm tra.', 'seo-web-analytics' ) ) );
+		}
+
+		$raw_prompts = isset( $_POST['prompts'] ) ? wp_unslash( $_POST['prompts'] ) : '';
+		$lines       = preg_split( '/\r\n|\r|\n/', (string) $raw_prompts );
+		$res         = SWA_GEO::run_visibility_check( $site_id, is_array( $lines ) ? $lines : array() );
+
+		if ( is_wp_error( $res ) ) {
+			wp_send_json_error( array( 'message' => $res->get_error_message() ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'visibility' => $res,
+				'message'    => __( 'Đã hoàn tất kiểm tra AI Search Visibility & Citations (đã đẩy các Prompt chưa được trích dẫn vào Tab 05)!', 'seo-web-analytics' ),
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Generate /llms.txt template for a site.
+	 */
+	public static function ajax_generate_llms_txt(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có Domain nào.', 'seo-web-analytics' ) ) );
+		}
+
+		wp_send_json_success( array( 'content' => SWA_GEO::generate_llms_txt( $site_id ) ) );
+	}
+
+	/**
+	 * AJAX: GEO Phase 3 AI Content Optimizer for a specific URL.
+	 */
+	public static function ajax_optimize_geo_url(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+
+		$url     = isset( $_POST['url'] ) ? esc_url_raw( wp_unslash( $_POST['url'] ) ) : '';
+		$refresh = ! empty( $_POST['refresh'] );
+
+		if ( '' === $url ) {
+			wp_send_json_error( array( 'message' => __( 'URL không hợp lệ.', 'seo-web-analytics' ) ) );
+		}
+
+		$res = SWA_GEO::optimize_url_content( $site_id, $url, $refresh );
+		if ( is_wp_error( $res ) ) {
+			wp_send_json_error( array( 'message' => $res->get_error_message() ) );
+		}
+
+		wp_send_json_success( array( 'data' => $res ) );
+	}
+
+	/**
+	 * Render GEO Phase 4 UI section inside Tab 08.
+	 */
+	private static function render_geo_phase4_section(): void {
+		?>
+		<!-- GEO PHASE 4: AI CRAWLABILITY, BOT TELEMETRY & TECHNICAL READINESS -->
+		<div class="swa-card" style="margin-top:18px;" id="swa-geo-phase4-card">
+			<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+				<div>
+					<h3><?php esc_html_e( 'GEO Phase 4 — AI Crawlability, Bot Telemetry & Technical Readiness', 'seo-web-analytics' ); ?></h3>
+					<p class="swa-subtitle" id="swa-geo-p4-time"><?php esc_html_e( 'Phân biệt AI Search Bot (OAI-SearchBot, PerplexityBot) vs AI Training Bot (GPTBot, ClaudeBot), giả lập HTTP thực tế, kiểm tra Canonical/Schema/Entity/SSR & theo dõi lịch sử bot truy cập thật.', 'seo-web-analytics' ); ?></p>
+				</div>
+				<div style="display:flex;gap:8px;flex-wrap:wrap;">
+					<button type="button" id="swa-toggle-import-log-btn" class="swa-btn swa-btn--secondary" style="height:34px;">
+						<span><?php esc_html_e( 'Import Access Log', 'seo-web-analytics' ); ?></span>
+					</button>
+					<button type="button" id="swa-run-geo-p4-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+						<span><?php esc_html_e( 'Kiểm tra Crawlability & Technical', 'seo-web-analytics' ); ?></span>
+					</button>
+				</div>
+			</div>
+
+			<!-- Import Access Log Panel -->
+			<div id="swa-import-log-panel" style="display:none;margin-bottom:16px;padding:12px;border:1px solid var(--swa-color-border);border-radius:6px;background:var(--swa-color-bg);">
+				<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+					<strong style="font-size:12.5px;"><?php esc_html_e( 'Import Nginx / Apache Combined Access Log (dành cho site ngoài hoặc trang qua CDN/Page Cache)', 'seo-web-analytics' ); ?></strong>
+					<input type="file" id="swa-access-log-file" accept=".log,.txt" style="font-size:12px;" />
+				</div>
+				<textarea id="swa-access-log-text" rows="4" style="width:100%;padding:8px;font-family:var(--swa-font-mono);font-size:11.5px;border:1px solid var(--swa-color-border);border-radius:6px;"
+					placeholder='66.249.66.1 - - [10/Dec/2026:14:22:01 +0700] "GET /phu-quoc-4-island-tour/ HTTP/1.1" 200 12345 "-" "Mozilla/5.0 ... OAI-SearchBot/1.0"'></textarea>
+				<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
+					<span id="swa-import-log-status" style="font-size:12px;color:var(--swa-color-muted);"></span>
+					<button type="button" id="swa-submit-import-log-btn" class="swa-btn swa-btn--primary" style="height:30px;font-size:12px;">
+						<?php esc_html_e( 'Phân tích & Lưu Bot Logs', 'seo-web-analytics' ); ?>
+					</button>
+				</div>
+			</div>
+
+			<!-- KPI Summary for Real Bot Logs -->
+			<div class="swa-kpi-grid" id="swa-geo-p4-kpis" style="margin-bottom:16px;"></div>
+
+			<!-- Part 1: Bot Matrix (robots.txt + Live UA Probe) & Suggested robots.txt -->
+			<div class="swa-opp-grid" style="margin-bottom:16px;">
+				<div class="swa-opp-card" style="grid-column: 1 / -1;">
+					<div class="swa-opp-card__head">
+						<h3><?php esc_html_e( '1. Ma trận AI Bot theo mục đích (robots.txt + Giả lập HTTP User-Agent thực tế)', 'seo-web-analytics' ); ?></h3>
+						<button type="button" id="swa-copy-robots-btn" class="swa-btn swa-btn--secondary" style="height:26px;font-size:11.5px;display:none;">
+							<?php esc_html_e( 'Copy mẫu robots.txt chuẩn', 'seo-web-analytics' ); ?>
+						</button>
+					</div>
+					<div class="swa-table-responsive">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Bot', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Nhóm mục đích', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Vai trò', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'robots.txt', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'HTTP Probe thực tế', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Trạng thái truy cập', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-geo-p4-matrix-tbody">
+								<tr><td colspan="6"><?php esc_html_e( 'Bấm "Kiểm tra Crawlability & Technical" để quét ma trận bot.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+			<!-- Part 2: Per-URL Technical Readiness -->
+			<div class="swa-opp-card" style="margin-bottom:16px;">
+				<div class="swa-opp-card__head">
+					<h3><?php esc_html_e( '2. Technical Readiness từng URL (HTTP Status, Canonical, Structured Data, Entity & Content Accessibility)', 'seo-web-analytics' ); ?></h3>
+				</div>
+				<div class="swa-table-responsive">
+					<table class="swa-lp-table">
+						<thead>
+							<tr>
+								<th style="width:22%;"><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+								<th class="is-num"><?php esc_html_e( 'HTTP', 'seo-web-analytics' ); ?></th>
+								<th><?php esc_html_e( 'Canonical', 'seo-web-analytics' ); ?></th>
+								<th><?php esc_html_e( 'Structured Data', 'seo-web-analytics' ); ?></th>
+								<th><?php esc_html_e( 'Entity Information', 'seo-web-analytics' ); ?></th>
+								<th><?php esc_html_e( 'Content Accessibility', 'seo-web-analytics' ); ?></th>
+							</tr>
+						</thead>
+						<tbody id="swa-geo-p4-tech-tbody">
+							<tr><td colspan="6"><?php esc_html_e( 'Chưa có dữ liệu kiểm tra Technical Readiness.', 'seo-web-analytics' ); ?></td></tr>
+						</tbody>
+					</table>
+				</div>
+			</div>
+
+			<!-- Part 3: Real Bot Crawl Logs & Uncrawled Important URLs -->
+			<div class="swa-opp-grid">
+				<div class="swa-opp-card">
+					<div class="swa-opp-card__head">
+						<h3><?php esc_html_e( '3. Nhật ký Bot truy cập thực tế (URL, Thời điểm, Status, Số lần)', 'seo-web-analytics' ); ?></h3>
+						<span class="swa-period-badge" id="swa-geo-p4-logs-badge">0 lượt</span>
+					</div>
+					<div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+						<button type="button" class="swa-btn swa-btn--secondary swa-p4-log-filter is-active" data-filter="all" style="height:26px;font-size:11.5px;"><?php esc_html_e( 'Tất cả', 'seo-web-analytics' ); ?></button>
+						<button type="button" class="swa-btn swa-btn--secondary swa-p4-log-filter" data-filter="ai_search" style="height:26px;font-size:11.5px;"><?php esc_html_e( 'AI Search', 'seo-web-analytics' ); ?></button>
+						<button type="button" class="swa-btn swa-btn--secondary swa-p4-log-filter" data-filter="errors" style="height:26px;font-size:11.5px;"><?php esc_html_e( 'Chỉ lỗi (4xx/5xx)', 'seo-web-analytics' ); ?></button>
+					</div>
+					<div class="swa-table-responsive" style="max-height:360px;overflow:auto;">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Bot', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'URL', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'HTTP', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Lần crawl', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Gần nhất', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-geo-p4-logs-tbody">
+								<tr><td colspan="5"><?php esc_html_e( 'Chưa ghi nhận lượt crawl thực tế nào trong 30 ngày qua.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div class="swa-opp-card">
+					<div class="swa-opp-card__head">
+						<h3><?php esc_html_e( '4. URL quan trọng chưa được AI Search Bot truy cập', 'seo-web-analytics' ); ?></h3>
+						<span class="swa-period-badge" id="swa-geo-p4-uncrawled-badge">0 URL</span>
+					</div>
+					<p class="swa-opp-card__desc"><?php esc_html_e( 'Top URL có Impressions/Sessions cao nhưng chưa có lượt ghé thăm nào từ OAI-SearchBot, PerplexityBot hoặc Claude-SearchBot.', 'seo-web-analytics' ); ?></p>
+					<div class="swa-table-responsive" style="max-height:360px;overflow:auto;">
+						<table class="swa-lp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'URL quan trọng', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Impr.', 'seo-web-analytics' ); ?></th>
+									<th class="is-num"><?php esc_html_e( 'Sessions', 'seo-web-analytics' ); ?></th>
+									<th><?php esc_html_e( 'Search Bot?', 'seo-web-analytics' ); ?></th>
+								</tr>
+							</thead>
+							<tbody id="swa-geo-p4-uncrawled-tbody">
+								<tr><td colspan="4"><?php esc_html_e( 'Chưa có dữ liệu đối chiếu.', 'seo-web-analytics' ); ?></td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * AJAX: Run GEO Phase 4 Crawlability & Technical Readiness Audit.
+	 */
+	public static function ajax_run_geo_phase4_audit(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+		if ( 0 === $site_id ) {
+			wp_send_json_error( array( 'message' => __( 'Chưa có website nào được chọn.', 'seo-web-analytics' ) ) );
+		}
+
+		$audit = SWA_GEO::run_crawlability_audit( $site_id );
+		if ( ! empty( $audit['error'] ) ) {
+			wp_send_json_error( array( 'message' => $audit['error'] ) );
+		}
+		$report = SWA_GEO::get_crawl_report( $site_id, 30 );
+
+		wp_send_json_success(
+			array(
+				'audit'  => $audit,
+				'report' => $report,
+			)
+		);
+	}
+
+	/**
+	 * AJAX: Import Nginx/Apache access logs into wp_swa_bot_logs.
+	 */
+	public static function ajax_import_bot_logs(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+		$raw_log = isset( $_POST['raw_log'] ) ? wp_unslash( (string) $_POST['raw_log'] ) : '';
+		if ( '' === trim( $raw_log ) ) {
+			wp_send_json_error( array( 'message' => __( 'Vui lòng dán hoặc tải lên nội dung Access Log.', 'seo-web-analytics' ) ) );
+		}
+
+		$res    = SWA_GEO::import_access_log( $site_id, $raw_log );
+		$report = SWA_GEO::get_crawl_report( $site_id, 30 );
+
+		wp_send_json_success(
+			array(
+				'import' => $res,
+				'report' => $report,
+			)
+		);
+	}
+}

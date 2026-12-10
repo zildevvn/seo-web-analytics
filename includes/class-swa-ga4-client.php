@@ -1,0 +1,293 @@
+<?php
+/**
+ * Google Analytics 4 Data API (v1beta) Client.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class SWA_GA4_Client {
+
+	const API_BASE = 'https://analyticsdata.googleapis.com/v1beta/properties/';
+
+	/**
+	 * Run a GA4 report filtered by Organic Search traffic.
+	 *
+	 * @param string   $access_token OAuth2 Bearer token.
+	 * @param string   $property_id  Numeric GA4 Property ID.
+	 * @param string   $start_date   YYYY-MM-DD.
+	 * @param string   $end_date     YYYY-MM-DD.
+	 * @param string[] $dimensions   e.g. ['date'] or ['pagePath', 'date'].
+	 * @param int      $limit        Max rows.
+	 * @return array|WP_Error Normalized rows.
+	 */
+	public static function run_organic_report(
+		string $access_token,
+		string $property_id,
+		string $start_date,
+		string $end_date,
+		array $dimensions = array( 'pagePath', 'date' ),
+		int $limit = 10000
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
+
+		$dim_objects = array();
+		foreach ( $dimensions as $dim ) {
+			$dim_objects[] = array( 'name' => $dim );
+		}
+
+		$payload = array(
+			'dateRanges'      => array(
+				array(
+					'startDate' => $start_date,
+					'endDate'   => $end_date,
+				),
+			),
+			'dimensions'      => $dim_objects,
+			'metrics'         => array(
+				array( 'name' => 'sessions' ),
+				array( 'name' => 'engagedSessions' ),
+				array( 'name' => 'engagementRate' ),
+				array( 'name' => 'userEngagementDuration' ),
+				array( 'name' => 'keyEvents' ),
+				array( 'name' => 'totalRevenue' ),
+			),
+			'dimensionFilter' => array(
+				'filter' => array(
+					'fieldName'    => 'sessionDefaultChannelGroup',
+					'stringFilter' => array(
+						'matchType' => 'EXACT',
+						'value'     => 'Organic Search',
+					),
+				),
+			),
+			'limit'           => (string) $limit,
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 30,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi Google Analytics 4 Data API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_error', 'GA4 API (' . $code . '): ' . $msg );
+		}
+
+		$rows = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$dim_vals = array();
+				foreach ( $dimensions as $idx => $dim_name ) {
+					$val = $row['dimensionValues'][ $idx ]['value'] ?? '';
+					if ( 'date' === $dim_name && preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $val, $m ) ) {
+						$val = $m[1] . '-' . $m[2] . '-' . $m[3];
+					}
+					$dim_vals[ $dim_name ] = $val;
+				}
+
+				$m_vals   = $row['metricValues'] ?? array();
+				$sessions = (int) ( $m_vals[0]['value'] ?? 0 );
+				$engaged  = (int) ( $m_vals[1]['value'] ?? 0 );
+				$eng_rate = (float) ( $m_vals[2]['value'] ?? 0 ); // 0..1 from GA4
+				$eng_dur  = (float) ( $m_vals[3]['value'] ?? 0 );
+				$key_ev   = (int) ( $m_vals[4]['value'] ?? 0 );
+				$revenue  = (float) ( $m_vals[5]['value'] ?? 0 );
+
+				$rows[] = array_merge(
+					$dim_vals,
+					array(
+						'sessions'               => $sessions,
+						'engaged_sessions'       => $engaged,
+						'engagement_rate'        => round( $eng_rate * 100, 2 ),
+						'avg_engagement_time'    => $sessions > 0 ? round( $eng_dur / $sessions, 2 ) : 0.0,
+						'key_events'             => $key_ev,
+						'revenue'                => round( $revenue, 2 ),
+					)
+				);
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Run a GA4 Events report filtered by Organic Search traffic.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_organic_events_report(
+		string $access_token,
+		string $property_id,
+		string $start_date,
+		string $end_date,
+		int $limit = 100
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
+
+		$payload = array(
+			'dateRanges'      => array(
+				array(
+					'startDate' => $start_date,
+					'endDate'   => $end_date,
+				),
+			),
+			'dimensions'      => array(
+				array( 'name' => 'eventName' ),
+			),
+			'metrics'         => array(
+				array( 'name' => 'eventCount' ),
+				array( 'name' => 'totalUsers' ),
+				array( 'name' => 'keyEvents' ),
+			),
+			'dimensionFilter' => array(
+				'filter' => array(
+					'fieldName'    => 'sessionDefaultChannelGroup',
+					'stringFilter' => array(
+						'matchType' => 'EXACT',
+						'value'     => 'Organic Search',
+					),
+				),
+			),
+			'limit'           => (string) $limit,
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 30,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi Google Analytics 4 Events API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_error', 'GA4 Events API (' . $code . '): ' . $msg );
+		}
+
+		$rows = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$m_vals = $row['metricValues'] ?? array();
+				$rows[] = array(
+					'event_name'  => (string) ( $row['dimensionValues'][0]['value'] ?? '' ),
+					'event_count' => (int) ( $m_vals[0]['value'] ?? 0 ),
+					'users'       => (int) ( $m_vals[1]['value'] ?? 0 ),
+					'key_events'  => (int) ( $m_vals[2]['value'] ?? 0 ),
+				);
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Run a GA4 report for AI Search Referral Traffic (ChatGPT, Perplexity, Claude, Gemini, Copilot).
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_ai_referral_report(
+		string $access_token,
+		string $property_id,
+		string $start_date,
+		string $end_date
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
+
+		$payload = array(
+			'dateRanges'      => array(
+				array(
+					'startDate' => $start_date,
+					'endDate'   => $end_date,
+				),
+			),
+			'dimensions'      => array(
+				array( 'name' => 'sessionSource' ),
+			),
+			'metrics'         => array(
+				array( 'name' => 'sessions' ),
+				array( 'name' => 'engagedSessions' ),
+				array( 'name' => 'engagementRate' ),
+				array( 'name' => 'keyEvents' ),
+				array( 'name' => 'totalRevenue' ),
+			),
+			'dimensionFilter' => array(
+				'filter' => array(
+					'fieldName'    => 'sessionSource',
+					'stringFilter' => array(
+						'matchType'     => 'PARTIAL_REGEXP',
+						'value'         => '(chatgpt|openai|perplexity|claude|anthropic|gemini|copilot|you\\.com|phind|poe\\.com)',
+						'caseSensitive' => false,
+					),
+				),
+			),
+			'limit'           => '50',
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 25,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi GA4 AI Referral API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_error', 'GA4 AI API (' . $code . '): ' . $msg );
+		}
+
+		$rows = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$m_vals = $row['metricValues'] ?? array();
+				$rows[] = array(
+					'source'          => (string) ( $row['dimensionValues'][0]['value'] ?? '' ),
+					'sessions'        => (int) ( $m_vals[0]['value'] ?? 0 ),
+					'engaged'         => (int) ( $m_vals[1]['value'] ?? 0 ),
+					'engagement_rate' => round( (float) ( $m_vals[2]['value'] ?? 0 ) * 100, 1 ),
+					'key_events'      => (int) ( $m_vals[3]['value'] ?? 0 ),
+					'revenue'         => round( (float) ( $m_vals[4]['value'] ?? 0 ), 2 ),
+				);
+			}
+		}
+
+		return $rows;
+	}
+}
