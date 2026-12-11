@@ -451,4 +451,233 @@ class SWA_Content {
 			'_outbound_paths' => array_values( array_unique( $outbound_paths ) ),
 		);
 	}
+
+	/**
+	 * Scan a High-Impression, Low-CTR URL and generate concrete CTR optimization solutions + AI rewrites.
+	 */
+	public static function analyze_low_ctr_url( int $site_id, string $url, bool $refresh = false ) {
+		$cache_key = '_swa_ctr_opt_' . md5( $url );
+		if ( ! $refresh ) {
+			$cached = get_post_meta( $site_id, $cache_key, true );
+			if ( is_string( $cached ) && '' !== $cached ) {
+				$dec = json_decode( $cached, true );
+				if ( is_array( $dec ) && ! empty( $dec['url'] ) ) {
+					return $dec;
+				}
+			}
+		}
+
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 12,
+				'redirection' => 3,
+				'sslverify'   => false,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 (compatible; SWA-CTR-Scanner/1.0)',
+				),
+			)
+		);
+		if ( is_wp_error( $resp ) ) {
+			return $resp;
+		}
+
+		$status = (int) wp_remote_retrieve_response_code( $resp );
+		$html   = (string) wp_remote_retrieve_body( $resp );
+		if ( $status >= 400 || '' === trim( $html ) ) {
+			return new WP_Error( 'swa_ctr_fetch_err', "Không thể đọc trang (HTTP {$status})." );
+		}
+
+		$title = '';
+		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
+			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
+		}
+		$title_len = mb_strlen( $title );
+
+		$meta_desc = '';
+		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm )
+			|| preg_match( '/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']description["\']/is', $html, $mm ) ) {
+			$meta_desc = trim( html_entity_decode( $mm[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		$meta_len = mb_strlen( $meta_desc );
+
+		$h1 = '';
+		if ( preg_match( '/<h1[^>]*>(.*?)<\/h1>/is', $html, $hm ) ) {
+			$h1 = trim( html_entity_decode( wp_strip_all_tags( $hm[1] ), ENT_QUOTES, 'UTF-8' ) );
+		}
+
+		// Detect JSON-LD Rich Snippet Schema types.
+		$schema_types = array();
+		if ( preg_match_all( '/<script[^>]+type=["\']application\/ld\+json["\'][^>]*>(.*?)<\/script>/is', $html, $sm ) ) {
+			foreach ( $sm[1] as $json_str ) {
+				$decoded = json_decode( trim( $json_str ), true );
+				if ( ! is_array( $decoded ) ) {
+					continue;
+				}
+				$flat = (string) wp_json_encode( $decoded );
+				if ( preg_match_all( '/"@type"\s*:\s*"([^"]+)"/', $flat, $types_m ) ) {
+					foreach ( $types_m[1] as $tp ) {
+						$schema_types[ $tp ] = true;
+					}
+				}
+			}
+		}
+		$schema_list   = array_keys( $schema_types );
+		$has_faq       = isset( $schema_types['FAQPage'] );
+		$has_rating    = isset( $schema_types['AggregateRating'] ) || isset( $schema_types['Review'] );
+		$has_offer     = isset( $schema_types['Offer'] ) || isset( $schema_types['Product'] ) || isset( $schema_types['TouristTrip'] );
+
+		// Pull top GSC queries triggering impressions on this URL.
+		$norm_path   = SWA_Sync::normalize_path( $url );
+		$raw_queries = SWA_DB::get_site_queries( $site_id, 28 );
+		$url_queries = array();
+		foreach ( $raw_queries as $qr ) {
+			if ( SWA_Sync::normalize_path( (string) $qr['page_url'] ) === $norm_path ) {
+				$url_queries[] = array(
+					'query'       => (string) $qr['query'],
+					'clicks'      => (int) $qr['curr_clicks'],
+					'impressions' => (int) $qr['curr_impressions'],
+					'ctr'         => round( (float) $qr['curr_ctr'] * 100, 2 ),
+					'position'    => round( (float) $qr['curr_position'], 1 ),
+				);
+			}
+		}
+		usort( $url_queries, static fn( $a, $b ) => $b['impressions'] <=> $a['impressions'] );
+		$top_queries = array_slice( $url_queries, 0, 8 );
+
+		// Rule-based CTR diagnostics.
+		$issues  = array();
+		$actions = array();
+		if ( 0 === $title_len ) {
+			$issues[]  = 'Thiếu thẻ <title>.';
+			$actions[] = 'Viết ngay Title chuẩn 45–60 ký tự chứa từ khóa có Impressions cao nhất + USP nổi bật.';
+		} elseif ( $title_len > 62 ) {
+			$issues[]  = "Title quá dài ({$title_len} ký tự) — có thể bị Google cắt chữ (...) trên SERP.";
+			$actions[] = 'Rút gọn Title xuống 50–60 ký tự, đưa từ khóa chính và giá trị nổi bật (giá, ưu đãi, số điểm đến) lên đầu.';
+		} elseif ( $title_len < 30 ) {
+			$issues[]  = "Title quá ngắn ({$title_len} ký tự) — chưa tận dụng hết không gian thu hút click.";
+			$actions[] = 'Mở rộng Title lên 45–60 ký tự, bổ sung USP hoặc yếu tố thúc đẩy click (VD: Private Tour, Best Price, 2026).';
+		}
+
+		if ( 0 === $meta_len ) {
+			$issues[]  = 'Thiếu Meta Description — Google tự trích đoạn ngẫu nhiên từ trang.';
+			$actions[] = 'Viết Meta Description 130–155 ký tự tóm tắt lợi ích + Call-to-Action rõ ràng.';
+		} elseif ( $meta_len > 160 || $meta_len < 80 ) {
+			$issues[]  = "Meta Description chưa tối ưu độ dài ({$meta_len} ký tự, chuẩn 130–155 ký tự).";
+			$actions[] = 'Chỉnh sửa Meta Description về 130–155 ký tự kèm lợi ích thực tế & CTA.';
+		}
+
+		// Check if top query tokens appear in Title.
+		$top_kw = $top_queries[0]['query'] ?? '';
+		if ( '' !== $top_kw ) {
+			$kw_tokens = array_filter( preg_split( '/\s+/', mb_strtolower( $top_kw ) ), static fn( $t ) => mb_strlen( $t ) >= 3 );
+			$title_low = mb_strtolower( $title );
+			$matched   = 0;
+			foreach ( $kw_tokens as $tk ) {
+				if ( false !== mb_strpos( $title_low, $tk ) ) {
+					++$matched;
+				}
+			}
+			if ( count( $kw_tokens ) > 0 && $matched < ceil( count( $kw_tokens ) * 0.6 ) ) {
+				$issues[]  = "Title chưa khớp sát với từ khóa nhiều Impressions nhất: \"{$top_kw}\".";
+				$actions[] = "Chèn cụm từ khóa \"{$top_kw}\" vào phần đầu Title để người tìm kiếm thấy đúng nhu cầu ngay lập tức.";
+			}
+		}
+
+		if ( ! $has_faq && ! $has_rating ) {
+			$issues[]  = 'Thiếu Rich Snippets Schema (FAQPage / AggregateRating) để nổi bật hơn đối thủ trên Google.';
+			$actions[] = 'Bổ sung FAQPage Schema (3–4 câu hỏi thực tế) hoặc AggregateRating Schema để hiển thị sao đánh giá / FAQ trên SERP.';
+		}
+
+		if ( ! preg_match( '/(\d|₫|\$|vnd|usd|free|miễn phí|giá|price|2025|2026)/iu', $title ) ) {
+			$issues[]  = 'Title thiếu yếu tố định lượng thu hút click (con số, giá, năm cập nhật hoặc ưu đãi).';
+			$actions[] = 'Thêm con số cụ thể (ví dụ: 4 Islands, Giá từ ..., Cập nhật 2026) vào Title để tăng tỷ lệ click.';
+		}
+
+		// Optional Gemini AI CTR Rewrites & Strategy.
+		$ai_data    = null;
+		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		if ( '' !== $gemini_key ) {
+			$clean_html = preg_replace( '/<(script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+			$excerpt    = mb_substr( trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) $clean_html ) ) ), 0, 2500 );
+			$q_lines    = array();
+			foreach ( array_slice( $top_queries, 0, 5 ) as $tq ) {
+				$q_lines[] = "- {$tq['query']} ({$tq['impressions']} impr, {$tq['clicks']} clicks, CTR {$tq['ctr']}%, Pos {$tq['position']})";
+			}
+
+			$prompt = "You are an expert SEO & Conversion Copywriter specializing in maximizing organic SERP CTR.\n"
+				. "Analyze why this webpage has HIGH Impressions but LOW CTR, and generate click-winning rewrites.\n"
+				. "LANGUAGE RULES:\n"
+				. "- Write `diagnosis` and `action_checklist` and `rich_snippet_idea` in VIETNAMESE.\n"
+				. "- Write `title_variants` (each <= 60 chars) and `meta_variants` (each 130-155 chars) in the SAME language as the webpage.\n"
+				. "URL: {$url}\n"
+				. "Current Title ({$title_len} chars): {$title}\n"
+				. "Current Meta ({$meta_len} chars): {$meta_desc}\n"
+				. "H1: {$h1}\n"
+				. 'Existing Schemas: ' . ( ! empty( $schema_list ) ? implode( ', ', $schema_list ) : 'None' ) . "\n"
+				. "Top GSC Queries:\n" . ( ! empty( $q_lines ) ? implode( "\n", $q_lines ) : 'N/A' ) . "\n"
+				. "Page Excerpt:\n{$excerpt}\n\n"
+				. "Return ONLY valid JSON with these exact keys:\n"
+				. "{\n"
+				. "  \"diagnosis\": \"2-3 sentences in Vietnamese explaining why users see this page on Google but don't click\",\n"
+				. "  \"title_variants\": [\n"
+				. "    {\"angle\": \"Số liệu / Giá / Cập nhật\", \"title\": \"...\"},\n"
+				. "    {\"angle\": \"Lợi ích / USP nổi bật\", \"title\": \"...\"},\n"
+				. "    {\"angle\": \"Khớp sát Search Intent\", \"title\": \"...\"}\n"
+				. "  ],\n"
+				. "  \"meta_variants\": [\n"
+				. "    {\"angle\": \"Tập trung USP & CTA\", \"meta\": \"...\"},\n"
+				. "    {\"angle\": \"Giải đáp nhanh & Tin cậy\", \"meta\": \"...\"}\n"
+				. "  ],\n"
+				. "  \"rich_snippet_idea\": \"Specific Schema recommendation (FAQPage/Review/Offer) in Vietnamese\",\n"
+				. "  \"action_checklist\": [\"Action 1\", \"Action 2\", \"Action 3\", \"Action 4\"]\n"
+				. '}';
+
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
+			$api_resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 30,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode(
+						array(
+							'contents'         => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
+							'generationConfig' => array( 'responseMimeType' => 'application/json' ),
+						)
+					),
+				)
+			);
+			if ( ! is_wp_error( $api_resp ) && 200 === (int) wp_remote_retrieve_response_code( $api_resp ) ) {
+				$body    = json_decode( wp_remote_retrieve_body( $api_resp ), true );
+				$raw_txt = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
+				$parsed  = json_decode( $raw_txt, true );
+				if ( is_array( $parsed ) && ! empty( $parsed['title_variants'] ) ) {
+					$ai_data = $parsed;
+				}
+			}
+		}
+
+		$result = array(
+			'url'           => $url,
+			'path'          => $norm_path,
+			'scanned_at'    => current_time( 'mysql' ),
+			'title'         => $title,
+			'title_len'     => $title_len,
+			'meta_desc'     => $meta_desc,
+			'meta_len'      => $meta_len,
+			'h1'            => $h1,
+			'schema_types'  => $schema_list,
+			'has_faq'       => $has_faq,
+			'has_rating'    => $has_rating,
+			'has_offer'     => $has_offer,
+			'top_queries'   => $top_queries,
+			'issues'        => $issues,
+			'actions'       => $actions,
+			'ai'            => $ai_data,
+		);
+
+		update_post_meta( $site_id, $cache_key, wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+
+		return $result;
+	}
 }

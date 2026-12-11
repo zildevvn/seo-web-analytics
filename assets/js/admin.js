@@ -371,6 +371,9 @@
 					<button type="button" class="swa-btn swa-btn--secondary swa-jump-queries-btn" style="height:28px;padding:0 9px;font-size:11.5px;" data-path="${r.path}" title="Xem từ khóa của URL này">
 						Queries
 					</button>
+					<button type="button" class="swa-btn swa-btn--primary swa-ctr-scan-btn" style="height:28px;padding:0 9px;font-size:11.5px;" data-url="${escHtml(r.url)}" title="Quét trang & gợi ý tăng CTR">
+						Tăng CTR
+					</button>
 					<button type="button" class="swa-btn swa-btn--secondary swa-quick-task-btn" style="height:28px;padding:0 9px;font-size:11.5px;" data-url="${r.url}" data-title="Tối ưu URL: ${r.path}" data-priority="${r.group_code === 'C' ? 'P1' : 'P2'}" data-evidence="Clicks: ${r.clicks} (${r.clicks_delta}%), Pos: ${r.position}, Org. Sessions: ${r.sessions}" data-clicks="${r.clicks}" data-pos="${r.position}" data-sessions="${r.sessions}" title="Tạo SEO Task từ URL này">
 						+ Task
 					</button>
@@ -483,7 +486,18 @@
 			</div>
 		`).join('');
 
-		const lowCtrHtml = renderQueryOpp(lowCtr, (r) => `CTR ${r.ctr}%<br>${fmtNum(r.impressions)} impr`);
+		const lowCtrHtml = lowCtr.map((r) => `
+			<div class="swa-opp-row">
+				<div class="swa-opp-row__main">
+					<div class="swa-opp-row__title">${escHtml(r.query)} ${intentTag(r.intent)}</div>
+					<div class="swa-opp-row__sub">${escHtml(r.page_path)} · Điểm ưu tiên: <strong>${r.priority_score}</strong></div>
+				</div>
+				<div class="swa-opp-row__stats" style="display:flex;align-items:center;gap:8px;">
+					<div>CTR ${r.ctr}%<br>${fmtNum(r.impressions)} impr</div>
+					${r.page_url ? `<button type="button" class="swa-btn swa-btn--primary swa-ctr-scan-btn" data-url="${escHtml(r.page_url)}" style="height:26px;padding:0 8px;font-size:11px;">Tăng CTR</button>` : ''}
+				</div>
+			</div>
+		`).join('');
 		const page2Html = renderQueryOpp(page2, (r) => `Pos ${r.position}<br>${fmtNum(r.impressions)} impr`);
 		const top10Html = renderQueryOpp(top10, (r) => `Pos ${r.position}<br>${fmtNum(r.clicks)} clicks`);
 		const contentGapHtml = renderQueryOpp(contentGap, (r) => `Pos ${r.position}<br>${fmtNum(r.impressions)} impr`);
@@ -1294,14 +1308,12 @@
 	});
 
 	const closeModal = () => {
-		$('#swa-url-modal').fadeOut(150);
-		$('#swa-action-modal').fadeOut(150);
-		$('#swa-geo-opt-modal').fadeOut(150);
+		$('.swa-modal').fadeOut(150);
 	};
 
 	$(document).on('click', '.swa-modal__close, .swa-modal__backdrop', closeModal);
 	$(document).on('keydown', function (e) {
-		if (e.key === 'Escape' && ($('#swa-url-modal').is(':visible') || $('#swa-action-modal').is(':visible') || $('#swa-geo-opt-modal').is(':visible'))) {
+		if (e.key === 'Escape' && $('.swa-modal:visible').length) {
 			closeModal();
 		}
 	});
@@ -1997,6 +2009,102 @@
 				loadDashboard();
 			}
 		});
+	});
+
+	// Low CTR Page Scanner & Optimizer Modal
+	let currentCtrUrl = '';
+	const runLowCtrAnalyze = (url, refresh = false) => {
+		currentCtrUrl = url;
+		$('#swa-ctr-opt-title').text(`Phân tích & Giải pháp Tăng Click: ${url}`);
+		$('#swa-ctr-opt-body').html('<p>Đang quét HTML trang, đối chiếu từ khóa GSC và sinh giải pháp tăng CTR...</p>');
+		$('#swa-ctr-opt-modal').fadeIn(150);
+
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_analyze_low_ctr',
+			nonce: swaAdmin.nonce,
+			site_id: $('#swa-site-filter').val() || 0,
+			url,
+			refresh: refresh ? 1 : 0
+		}).done((res) => {
+			if (!res.success) {
+				$('#swa-ctr-opt-body').html(`<p class="swa-delta-down">${escHtml(res.data?.message || swaAdmin.i18n.errorGeneric)}</p>`);
+				return;
+			}
+			const d = res.data?.data || {};
+			const issuesHtml = (d.issues || []).length
+				? `<ul style="margin:4px 0 0 18px;color:#b91c1c;font-size:12px;">${d.issues.map((i) => `<li>${escHtml(i)}</li>`).join('')}</ul>`
+				: '<div style="color:#047857;font-size:12px;">Title, Meta & Rich Snippets cơ bản đã ổn.</div>';
+
+			const topQHtml = (d.top_queries || []).slice(0, 5).map((q) => `
+				<tr>
+					<td><strong>${escHtml(q.query)}</strong></td>
+					<td class="is-num">${fmtNum(q.impressions)}</td>
+					<td class="is-num">${fmtNum(q.clicks)}</td>
+					<td class="is-num">${q.ctr}%</td>
+					<td class="is-num">${q.position}</td>
+				</tr>
+			`).join('');
+
+			const ai = d.ai || null;
+			const aiHtml = ai ? `
+				<div style="margin-top:14px;padding:12px;border:1px solid #d97706;border-radius:8px;background:#fffbeb;">
+					<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#92400e;">Chẩn đoán AI & Đề xuất viết lại Title / Meta tăng CTR</div>
+					<p style="font-size:12px;margin:0 0 10px;color:#1e293b;">${escHtml(ai.diagnosis || '')}</p>
+					<div style="font-weight:600;font-size:12px;margin-bottom:4px;">3 Phương án Title mới (bấm Sao chép):</div>
+					${(ai.title_variants || []).map((tv, idx) => `
+						<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+							<input type="text" id="swa-ctr-t-${idx}" readonly value="${escHtml(tv.title || '')}" style="flex:1;font-size:12px;padding:5px 8px;background:#fff;border:1px solid #cbd5e1;border-radius:5px;" />
+							<span style="font-size:11px;color:#475569;min-width:120px;">${escHtml(tv.angle || '')} (${(tv.title || '').length} ký tự)</span>
+							<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-ctr-t-${idx}" style="height:26px;padding:0 8px;font-size:11px;">Sao chép</button>
+						</div>
+					`).join('')}
+					<div style="font-weight:600;font-size:12px;margin:10px 0 4px;">2 Phương án Meta Description mới:</div>
+					${(ai.meta_variants || []).map((mv, idx) => `
+						<div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;">
+							<textarea id="swa-ctr-m-${idx}" rows="2" readonly style="flex:1;font-size:12px;padding:5px 8px;background:#fff;border:1px solid #cbd5e1;border-radius:5px;">${escHtml(mv.meta || '')}</textarea>
+							<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-ctr-m-${idx}" style="height:26px;padding:0 8px;font-size:11px;">Sao chép</button>
+						</div>
+					`).join('')}
+					${ai.rich_snippet_idea ? `<div style="margin-top:8px;font-size:12px;"><strong>Gợi ý Rich Snippet Schema:</strong> ${escHtml(ai.rich_snippet_idea)}</div>` : ''}
+					${(ai.action_checklist || []).length ? `<div style="margin-top:8px;font-size:12px;"><strong>Việc cần làm ngay:</strong><ul style="margin:4px 0 0 18px;">${ai.action_checklist.map((a) => `<li>${escHtml(a)}</li>`).join('')}</ul></div>` : ''}
+				</div>
+			` : `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>Nhập Google Gemini API Key trong Settings để AI tự viết sẵn 3 phương án Title &amp; Meta tăng CTR.</em></div>`;
+
+			const ruleActionsHtml = (d.actions || []).length
+				? `<div style="margin-top:10px;font-size:12px;"><strong>Giải pháp kỹ thuật On-page:</strong><ul style="margin:4px 0 0 18px;">${d.actions.map((a) => `<li>${escHtml(a)}</li>`).join('')}</ul></div>`
+				: '';
+
+			$('#swa-ctr-opt-body').html(`
+				<div style="padding:10px 12px;border:1px solid var(--swa-color-border);border-radius:8px;background:var(--swa-color-bg);font-size:12px;">
+					<div><strong>Title hiện tại (${d.title_len || 0} ký tự):</strong> ${escHtml(d.title || '(Trống)')}</div>
+					<div style="margin-top:4px;"><strong>Meta hiện tại (${d.meta_len || 0} ký tự):</strong> ${escHtml(d.meta_desc || '(Trống)')}</div>
+					<div style="margin-top:4px;"><strong>Schema hiện có:</strong> ${(d.schema_types || []).length ? escHtml(d.schema_types.join(', ')) : 'Chưa có'}</div>
+					<div style="margin-top:8px;"><strong>Vấn đề khiến CTR thấp:</strong>${issuesHtml}</div>
+					${ruleActionsHtml}
+				</div>
+				${topQHtml ? `
+					<div style="margin-top:12px;">
+						<strong style="font-size:12px;">Top từ khóa đang gây nhiều Impressions nhưng ít Click:</strong>
+						<table class="swa-lp-table" style="margin-top:6px;">
+							<thead><tr><th>Từ khóa</th><th class="is-num">Impr.</th><th class="is-num">Clicks</th><th class="is-num">CTR</th><th class="is-num">Pos.</th></tr></thead>
+							<tbody>${topQHtml}</tbody>
+						</table>
+					</div>
+				` : ''}
+				${aiHtml}
+			`);
+		}).fail(() => {
+			$('#swa-ctr-opt-body').html(`<p class="swa-delta-down">${swaAdmin.i18n.errorGeneric}</p>`);
+		});
+	};
+
+	$(document).on('click', '.swa-ctr-scan-btn', function () {
+		const url = $(this).data('url');
+		if (url) runLowCtrAnalyze(url, false);
+	});
+
+	$('#swa-ctr-opt-regen').on('click', function () {
+		if (currentCtrUrl) runLowCtrAnalyze(currentCtrUrl, true);
 	});
 
 	$(document).ready(loadDashboard);

@@ -37,6 +37,7 @@ class SWA_Admin {
 		add_action( 'wp_ajax_swa_run_geo_phase4_audit', array( __CLASS__, 'ajax_run_geo_phase4_audit' ) );
 		add_action( 'wp_ajax_swa_import_bot_logs', array( __CLASS__, 'ajax_import_bot_logs' ) );
 		add_action( 'wp_ajax_swa_run_geo_phase5', array( __CLASS__, 'ajax_run_geo_phase5' ) );
+		add_action( 'wp_ajax_swa_analyze_low_ctr', array( __CLASS__, 'ajax_analyze_low_ctr' ) );
 	}
 
 	/**
@@ -895,6 +896,24 @@ class SWA_Admin {
 				</div>
 				<div class="swa-modal__footer">
 					<button type="button" id="swa-geo-opt-regen" class="swa-btn swa-btn--secondary"><?php esc_html_e( 'Tạo lại bằng AI', 'seo-web-analytics' ); ?></button>
+					<button type="button" class="swa-btn swa-btn--primary swa-modal__close"><?php esc_html_e( 'Đóng', 'seo-web-analytics' ); ?></button>
+				</div>
+			</div>
+		</div>
+
+		<!-- Low CTR Page Scanner & Optimizer Modal -->
+		<div id="swa-ctr-opt-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="swa-ctr-opt-title">
+			<div class="swa-modal__backdrop"></div>
+			<div class="swa-modal__dialog" style="max-width:780px;max-height:88vh;overflow-y:auto;">
+				<div class="swa-modal__header">
+					<h3 id="swa-ctr-opt-title"><?php esc_html_e( 'Phân tích & Giải pháp Tăng Click (Low CTR)', 'seo-web-analytics' ); ?></h3>
+					<button type="button" class="swa-modal__close" aria-label="<?php esc_attr_e( 'Đóng', 'seo-web-analytics' ); ?>">&times;</button>
+				</div>
+				<div id="swa-ctr-opt-body" class="swa-action-form">
+					<p><?php esc_html_e( 'Đang quét HTML trang, đối chiếu từ khóa GSC và sinh giải pháp tăng CTR...', 'seo-web-analytics' ); ?></p>
+				</div>
+				<div class="swa-modal__footer">
+					<button type="button" id="swa-ctr-opt-regen" class="swa-btn swa-btn--secondary"><?php esc_html_e( 'Quét lại & Tạo lại gợi ý', 'seo-web-analytics' ); ?></button>
 					<button type="button" class="swa-btn swa-btn--primary swa-modal__close"><?php esc_html_e( 'Đóng', 'seo-web-analytics' ); ?></button>
 				</div>
 			</div>
@@ -2669,5 +2688,41 @@ class SWA_Admin {
 		$res  = SWA_GEO::build_phase5_opportunities( $site_id, $days > 0 ? $days : 30, true );
 
 		wp_send_json_success( $res );
+	}
+
+	/**
+	 * AJAX: Scan a Low-CTR page and generate concrete CTR optimization solutions.
+	 */
+	public static function ajax_analyze_low_ctr(): void {
+		check_ajax_referer( 'swa_admin_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Unauthorized', 'seo-web-analytics' ) ), 403 );
+		}
+
+		$site_id = isset( $_POST['site_id'] ) ? absint( $_POST['site_id'] ) : 0;
+		if ( 0 === $site_id ) {
+			$first = get_posts(
+				array(
+					'post_type'      => SWA_CPT::POST_TYPE,
+					'post_status'    => 'publish',
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+				)
+			);
+			$site_id = ! empty( $first ) ? (int) $first[0] : 0;
+		}
+		$url     = isset( $_POST['url'] ) ? esc_url_raw( wp_unslash( $_POST['url'] ) ) : '';
+		$refresh = ! empty( $_POST['refresh'] );
+
+		if ( '' === $url ) {
+			wp_send_json_error( array( 'message' => __( 'URL không hợp lệ.', 'seo-web-analytics' ) ) );
+		}
+
+		$res = SWA_Content::analyze_low_ctr_url( $site_id, $url, $refresh );
+		if ( is_wp_error( $res ) ) {
+			wp_send_json_error( array( 'message' => $res->get_error_message() ) );
+		}
+
+		wp_send_json_success( array( 'data' => $res ) );
 	}
 }
