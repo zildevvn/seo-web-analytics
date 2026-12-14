@@ -1390,7 +1390,8 @@ class SWA_GEO {
 				"SELECT l.id, l.url, l.path,
 					COALESCE(SUM(m.gsc_clicks), 0) AS clicks,
 					COALESCE(SUM(m.gsc_impressions), 0) AS impressions,
-					COALESCE(SUM(m.ga4_sessions), 0) AS sessions
+					COALESCE(SUM(m.ga4_sessions), 0) AS sessions,
+					COALESCE(ROUND(AVG(NULLIF(m.gsc_position, 0)), 1), 0) AS avg_position
 				FROM {$links_table} l
 				LEFT JOIN {$metrics_table} m ON m.link_id = l.id AND m.metric_date >= %s
 				WHERE l.site_id = %d AND l.status = 'active'
@@ -1414,6 +1415,7 @@ class SWA_GEO {
 						'clicks'          => (int) $row['clicks'],
 						'impressions'     => (int) $row['impressions'],
 						'sessions'        => (int) $row['sessions'],
+						'avg_position'    => round( (float) ( $row['avg_position'] ?? 0 ), 1 ),
 						'any_bot_crawled' => isset( $any_crawled_set[ $norm ] ),
 					);
 				}
@@ -1728,20 +1730,25 @@ class SWA_GEO {
 			}
 		}
 		foreach ( array_slice( is_array( $crawl_rep['uncrawled_important_urls'] ?? null ) ? $crawl_rep['uncrawled_important_urls'] : array(), 0, 5 ) as $uu ) {
+			$impr_fmt   = number_format_i18n( (int) $uu['impressions'] );
+			$sess_fmt   = number_format_i18n( (int) $uu['sessions'] );
+			$clicks_fmt = number_format_i18n( (int) $uu['clicks'] );
+			$pos_fmt    = ! empty( $uu['avg_position'] ) ? number_format( (float) $uu['avg_position'], 1 ) : '—';
+
 			$add_item(
 				array(
 					'category_key'       => 'url_not_crawled',
-					'category_label'     => 'URL không được AI truy cập',
-					'direction'          => 'Kiểm tra crawler và technical SEO',
+					'category_label'     => 'Chưa ghi nhận AI Search Bot crawl',
+					'direction'          => 'Kiểm tra crawler, technical SEO & khả năng phát hiện URL',
 					'priority'           => 'P2',
-					'title'              => '[GEO] URL quan trọng chưa được AI Search Bot crawl: ' . $uu['path'],
+					'title'              => '[GEO] Chưa ghi nhận hoạt động crawl từ AI Search Bot: ' . $uu['path'],
 					'target_url'         => $uu['url'],
 					'target_query'       => '',
-					'evidence'           => 'Impressions: ' . number_format_i18n( (int) $uu['impressions'] ) . ' | Sessions: ' . number_format_i18n( (int) $uu['sessions'] ) . ' nhưng 0 lượt OAI-SearchBot/PerplexityBot trong 30 ngày.',
-					'cause'              => 'URL thiếu liên kết nội bộ từ trang chủ/llms.txt hoặc chưa được AI Search bot phát hiện.',
-					'solution'           => 'Thêm URL này vào /llms.txt, tăng internal link từ trang trụ cột và kiểm tra Technical Readiness (HTTP 200, Canonical, SSR).',
-					'expected_kpi'       => 'Ghi nhận ít nhất 1 lượt crawl từ OAI-SearchBot hoặc PerplexityBot.',
-					'measurement_method' => 'Theo dõi Nhật ký Bot thực tế (Phase 4).',
+					'evidence'           => "Google Search Impressions: {$impr_fmt} | GA4 Sessions: {$sess_fmt} | Google Clicks: {$clicks_fmt} | Average Position: {$pos_fmt} | OAI-SearchBot: 0 lượt | PerplexityBot: 0 lượt ({$days} ngày gần nhất).",
+					'cause'              => "Chưa ghi nhận hoạt động truy cập từ OAI-SearchBot và PerplexityBot trong {$days} ngày gần nhất. Cần kiểm tra khả năng truy cập, chính sách robots.txt, cấu trúc nội dung và khả năng phát hiện URL của các hệ thống AI Search.",
+					'solution'           => "1. Kiểm tra robots.txt, HTTP Status, Canonical và khả năng render nội dung HTML. 2. Kiểm tra quyền truy cập của OAI-SearchBot và PerplexityBot. 3. Kiểm tra Sitemap và triển khai llms.txt nếu phù hợp. 4. Tăng Internal Link từ Homepage và các trang Pillar liên quan. 5. Tối ưu cấu trúc nội dung để hỗ trợ AI hiểu và trích xuất thông tin. 6. Thiết lập theo dõi Bot Log và xác minh danh tính bot truy cập.",
+					'expected_kpi'       => 'Technical Readiness: URL truy cập bình thường | AI Crawling: >= 1 lượt hợp lệ từ OAI-SearchBot/PerplexityBot | AI Visibility & Referral Traffic: theo dõi xuất hiện, trích dẫn & traffic AI.',
+					'measurement_method' => "Before: 0 lượt crawl trong {$days} ngày. After: Đo bằng Bot Access Log sau triển khai; theo dõi định kỳ AI Referral & AI Citation. Lưu ý: Có lượt crawl không đồng nghĩa website đã được AI lập chỉ mục hoặc trích dẫn.",
 				)
 			);
 		}

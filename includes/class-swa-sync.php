@@ -3,56 +3,61 @@
  * Sync Engine (GSC + GA4) and Landing Page Classification (Groups A-E).
  */
 
-if ( ! defined( 'ABSPATH' ) ) {
+if (!defined('ABSPATH')) {
 	exit;
 }
 
-class SWA_Sync {
+class SWA_Sync
+{
 
 	const CRON_HOOK = 'swa_daily_sync_event';
 
 	/**
 	 * Register cron hook.
 	 */
-	public static function init(): void {
-		add_action( self::CRON_HOOK, array( __CLASS__, 'sync_all_sites' ) );
+	public static function init(): void
+	{
+		add_action(self::CRON_HOOK, array(__CLASS__, 'sync_all_sites'));
 	}
 
 	/**
 	 * Schedule WP-Cron job.
 	 */
-	public static function schedule_cron(): void {
-		if ( ! wp_next_scheduled( self::CRON_HOOK ) ) {
-			wp_schedule_event( time() + 300, 'daily', self::CRON_HOOK );
+	public static function schedule_cron(): void
+	{
+		if (!wp_next_scheduled(self::CRON_HOOK)) {
+			wp_schedule_event(time() + 300, 'daily', self::CRON_HOOK);
 		}
 	}
 
 	/**
 	 * Unschedule WP-Cron job.
 	 */
-	public static function unschedule_cron(): void {
-		$timestamp = wp_next_scheduled( self::CRON_HOOK );
-		if ( $timestamp ) {
-			wp_unschedule_event( $timestamp, self::CRON_HOOK );
+	public static function unschedule_cron(): void
+	{
+		$timestamp = wp_next_scheduled(self::CRON_HOOK);
+		if ($timestamp) {
+			wp_unschedule_event($timestamp, self::CRON_HOOK);
 		}
 	}
 
 	/**
 	 * Sync all published seo_site posts (default 60 days so 28d current + 28d previous are covered).
 	 */
-	public static function sync_all_sites( int $days = 60 ): array {
+	public static function sync_all_sites(int $days = 60): array
+	{
 		$sites = get_posts(
 			array(
-				'post_type'      => SWA_CPT::POST_TYPE,
-				'post_status'    => 'publish',
+				'post_type' => SWA_CPT::POST_TYPE,
+				'post_status' => 'publish',
 				'posts_per_page' => -1,
-				'fields'         => 'ids',
+				'fields' => 'ids',
 			)
 		);
 
 		$results = array();
-		foreach ( $sites as $site_id ) {
-			$results[ $site_id ] = self::sync_site( (int) $site_id, $days );
+		foreach ($sites as $site_id) {
+			$results[$site_id] = self::sync_site((int) $site_id, $days);
 		}
 
 		return $results;
@@ -63,171 +68,184 @@ class SWA_Sync {
 	 *
 	 * @return array|WP_Error
 	 */
-	public static function sync_site( int $site_id, int $days = 60 ) {
-		$ga4_property = (string) get_post_meta( $site_id, '_swa_ga4_property_id', true );
-		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+	public static function sync_site(int $site_id, int $days = 60)
+	{
+		$ga4_property = (string) get_post_meta($site_id, '_swa_ga4_property_id', true);
+		$gsc_site_url = (string) get_post_meta($site_id, '_swa_gsc_site_url', true);
 
-		if ( '' === $ga4_property && '' === $gsc_site_url ) {
-			return new WP_Error( 'swa_no_config', __( 'Domain này chưa cấu hình GA4 Property ID hoặc GSC Site URL.', 'seo-web-analytics' ) );
+		if ('' === $ga4_property && '' === $gsc_site_url) {
+			return new WP_Error('swa_no_config', __('Domain này chưa cấu hình GA4 Property ID hoặc GSC Site URL.', 'seo-web-analytics'));
 		}
 
-		$token = SWA_Google_Auth::get_access_token( $site_id );
-		if ( is_wp_error( $token ) ) {
+		$token = SWA_Google_Auth::get_access_token($site_id);
+		if (is_wp_error($token)) {
 			return $token;
 		}
 
-		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
-		$start_date = gmdate( 'Y-m-d', strtotime( '-' . max( 7, $days ) . ' days' ) );
+		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
+		$start_date = gmdate('Y-m-d', strtotime('-' . max(7, $days) . ' days'));
 
 		// Auto-discover top URLs from GSC/GA4 if no URLs have been manually added yet.
-		$links = SWA_DB::get_site_links( $site_id );
-		if ( empty( $links ) ) {
-			self::auto_discover_links( $site_id, $token, $gsc_site_url, $ga4_property, $start_date, $end_date );
-			$links = SWA_DB::get_site_links( $site_id );
+		$links = SWA_DB::get_site_links($site_id);
+		if (empty($links)) {
+			self::auto_discover_links($site_id, $token, $gsc_site_url, $ga4_property, $start_date, $end_date);
+			$links = SWA_DB::get_site_links($site_id);
 		}
 
 		// Map tracked links by normalized path => link_id.
 		$path_map = array();
-		foreach ( $links as $link ) {
-			$norm_path              = self::normalize_path( $link->path );
-			$path_map[ $norm_path ] = (int) $link->id;
+		foreach ($links as $link) {
+			$norm_path = self::normalize_path($link->path);
+			$path_map[$norm_path] = (int) $link->id;
 		}
 
 		// Collect combined daily data keyed by "{$link_id}|{$date}".
 		$daily_buckets = array();
-		$errors        = array();
+		$errors = array();
 
 		// 1. Fetch GSC Site-wide daily (link_id = 0) & URL-level daily.
-		if ( '' !== $gsc_site_url ) {
-			$gsc_site_rows = SWA_GSC_Client::query( $token, $gsc_site_url, $start_date, $end_date, array( 'date' ), 1000 );
-			if ( is_wp_error( $gsc_site_rows ) ) {
+		if ('' !== $gsc_site_url) {
+			$gsc_site_rows = SWA_GSC_Client::query($token, $gsc_site_url, $start_date, $end_date, array('date'), 1000);
+			if (is_wp_error($gsc_site_rows)) {
 				$errors[] = $gsc_site_rows->get_error_message();
 			} else {
-				foreach ( $gsc_site_rows as $row ) {
+				foreach ($gsc_site_rows as $row) {
 					$date = $row['keys'][0] ?? '';
-					if ( '' === $date ) {
+					if ('' === $date) {
 						continue;
 					}
 					$k = '0|' . $date;
-					self::ensure_bucket( $daily_buckets, $k, $site_id, 0, $date );
-					$daily_buckets[ $k ]['gsc_clicks']      = (int) ( $row['clicks'] ?? 0 );
-					$daily_buckets[ $k ]['gsc_impressions'] = (int) ( $row['impressions'] ?? 0 );
-					$daily_buckets[ $k ]['gsc_ctr']         = round( (float) ( $row['ctr'] ?? 0 ) * 100, 4 );
-					$daily_buckets[ $k ]['gsc_position']    = round( (float) ( $row['position'] ?? 0 ), 2 );
+					self::ensure_bucket($daily_buckets, $k, $site_id, 0, $date);
+					$daily_buckets[$k]['gsc_clicks'] = (int) ($row['clicks'] ?? 0);
+					$daily_buckets[$k]['gsc_impressions'] = (int) ($row['impressions'] ?? 0);
+					$daily_buckets[$k]['gsc_ctr'] = round((float) ($row['ctr'] ?? 0) * 100, 4);
+					$daily_buckets[$k]['gsc_position'] = round((float) ($row['position'] ?? 0), 2);
 				}
 			}
 
-			if ( ! empty( $path_map ) ) {
-				$gsc_page_rows = SWA_GSC_Client::query( $token, $gsc_site_url, $start_date, $end_date, array( 'page', 'date' ), 25000 );
-				if ( is_wp_error( $gsc_page_rows ) ) {
+			if (!empty($path_map)) {
+				$gsc_page_rows = SWA_GSC_Client::query($token, $gsc_site_url, $start_date, $end_date, array('page', 'date'), 25000);
+				if (is_wp_error($gsc_page_rows)) {
 					$errors[] = $gsc_page_rows->get_error_message();
 				} else {
-					foreach ( $gsc_page_rows as $row ) {
+					foreach ($gsc_page_rows as $row) {
 						$page = $row['keys'][0] ?? '';
 						$date = $row['keys'][1] ?? '';
-						$path = self::normalize_path( $page );
-						if ( '' === $date || ! isset( $path_map[ $path ] ) ) {
+						$path = self::normalize_path($page);
+						if ('' === $date || !isset($path_map[$path])) {
 							continue;
 						}
-						$link_id = $path_map[ $path ];
-						$k       = $link_id . '|' . $date;
-						self::ensure_bucket( $daily_buckets, $k, $site_id, $link_id, $date );
-						$daily_buckets[ $k ]['gsc_clicks']      += (int) ( $row['clicks'] ?? 0 );
-						$daily_buckets[ $k ]['gsc_impressions'] += (int) ( $row['impressions'] ?? 0 );
-						$daily_buckets[ $k ]['gsc_ctr']          = round( (float) ( $row['ctr'] ?? 0 ) * 100, 4 );
-						$daily_buckets[ $k ]['gsc_position']     = round( (float) ( $row['position'] ?? 0 ), 2 );
+						$link_id = $path_map[$path];
+						$k = $link_id . '|' . $date;
+						self::ensure_bucket($daily_buckets, $k, $site_id, $link_id, $date);
+						$daily_buckets[$k]['gsc_clicks'] += (int) ($row['clicks'] ?? 0);
+						$daily_buckets[$k]['gsc_impressions'] += (int) ($row['impressions'] ?? 0);
+						$daily_buckets[$k]['gsc_ctr'] = round((float) ($row['ctr'] ?? 0) * 100, 4);
+						$daily_buckets[$k]['gsc_position'] = round((float) ($row['position'] ?? 0), 2);
 					}
 				}
 			}
 		}
 
 		// 2. Fetch GA4 Site-wide Organic daily (link_id = 0) & URL-level Organic daily.
-		if ( '' !== $ga4_property ) {
-			$ga4_site_rows = SWA_GA4_Client::run_organic_report( $token, $ga4_property, $start_date, $end_date, array( 'date' ), 1000 );
-			if ( is_wp_error( $ga4_site_rows ) ) {
+		if ('' !== $ga4_property) {
+			$ga4_site_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('date'), 1000);
+			if (is_wp_error($ga4_site_rows)) {
 				$errors[] = $ga4_site_rows->get_error_message();
 			} else {
-				foreach ( $ga4_site_rows as $row ) {
+				foreach ($ga4_site_rows as $row) {
 					$date = $row['date'] ?? '';
-					if ( '' === $date ) {
+					if ('' === $date) {
 						continue;
 					}
 					$k = '0|' . $date;
-					self::ensure_bucket( $daily_buckets, $k, $site_id, 0, $date );
-					$daily_buckets[ $k ]['ga4_sessions']            = $row['sessions'];
-					$daily_buckets[ $k ]['ga4_engaged_sessions']    = $row['engaged_sessions'];
-					$daily_buckets[ $k ]['ga4_engagement_rate']     = $row['engagement_rate'];
-					$daily_buckets[ $k ]['ga4_avg_engagement_time'] = $row['avg_engagement_time'];
-					$daily_buckets[ $k ]['ga4_key_events']          = $row['key_events'];
-					$daily_buckets[ $k ]['ga4_revenue']             = $row['revenue'];
+					self::ensure_bucket($daily_buckets, $k, $site_id, 0, $date);
+					$daily_buckets[$k]['ga4_sessions'] = $row['sessions'];
+					$daily_buckets[$k]['ga4_engaged_sessions'] = $row['engaged_sessions'];
+					$daily_buckets[$k]['ga4_engagement_rate'] = $row['engagement_rate'];
+					$daily_buckets[$k]['ga4_avg_engagement_time'] = $row['avg_engagement_time'];
+					$daily_buckets[$k]['ga4_key_events'] = $row['key_events'];
+					$daily_buckets[$k]['ga4_revenue'] = $row['revenue'];
 				}
 			}
 
-			if ( ! empty( $path_map ) ) {
-				$ga4_page_rows = SWA_GA4_Client::run_organic_report( $token, $ga4_property, $start_date, $end_date, array( 'pagePath', 'date' ), 25000 );
-				if ( is_wp_error( $ga4_page_rows ) ) {
+			if (!empty($path_map)) {
+				$ga4_page_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('pagePath', 'date'), 25000);
+				if (is_wp_error($ga4_page_rows)) {
 					$errors[] = $ga4_page_rows->get_error_message();
 				} else {
-					foreach ( $ga4_page_rows as $row ) {
+					foreach ($ga4_page_rows as $row) {
 						$page_path = $row['pagePath'] ?? '';
-						$date      = $row['date'] ?? '';
-						$path      = self::normalize_path( $page_path );
-						if ( '' === $date || ! isset( $path_map[ $path ] ) ) {
+						$date = $row['date'] ?? '';
+						$path = self::normalize_path($page_path);
+						if ('' === $date || !isset($path_map[$path])) {
 							continue;
 						}
-						$link_id = $path_map[ $path ];
-						$k       = $link_id . '|' . $date;
-						self::ensure_bucket( $daily_buckets, $k, $site_id, $link_id, $date );
-						$daily_buckets[ $k ]['ga4_sessions']            += $row['sessions'];
-						$daily_buckets[ $k ]['ga4_engaged_sessions']    += $row['engaged_sessions'];
-						$daily_buckets[ $k ]['ga4_engagement_rate']      = $row['engagement_rate'];
-						$daily_buckets[ $k ]['ga4_avg_engagement_time']  = $row['avg_engagement_time'];
-						$daily_buckets[ $k ]['ga4_key_events']          += $row['key_events'];
-						$daily_buckets[ $k ]['ga4_revenue']             += $row['revenue'];
+						$link_id = $path_map[$path];
+						$k = $link_id . '|' . $date;
+						self::ensure_bucket($daily_buckets, $k, $site_id, $link_id, $date);
+						$daily_buckets[$k]['ga4_sessions'] += $row['sessions'];
+						$daily_buckets[$k]['ga4_engaged_sessions'] += $row['engaged_sessions'];
+						$daily_buckets[$k]['ga4_engagement_rate'] = $row['engagement_rate'];
+						$daily_buckets[$k]['ga4_avg_engagement_time'] = $row['avg_engagement_time'];
+						$daily_buckets[$k]['ga4_key_events'] += $row['key_events'];
+						$daily_buckets[$k]['ga4_revenue'] += $row['revenue'];
 					}
 				}
 			}
 		}
 
 		// Persist to custom metrics table.
-		foreach ( $daily_buckets as $bucket ) {
-			SWA_DB::upsert_metric( $bucket );
+		foreach ($daily_buckets as $bucket) {
+			SWA_DB::upsert_metric($bucket);
 		}
 
 		// 3. Sync Top 2,000 Query-Page pairs for Search Query Intelligence (using half of $days as period_days, e.g., 28d).
-		$period_days = max( 7, (int) floor( $days / 2 ) );
-		$q_err       = self::sync_site_queries( $site_id, $token, $gsc_site_url, $path_map, $period_days );
-		if ( is_wp_error( $q_err ) ) {
+		$period_days = max(7, (int) floor($days / 2));
+		$q_err = self::sync_site_queries($site_id, $token, $gsc_site_url, $path_map, $period_days);
+		if (is_wp_error($q_err)) {
 			$errors[] = $q_err->get_error_message();
 		}
 
 		// 4. Sync GA4 Device & Event Behavior breakdown for $period_days.
-		if ( '' !== $ga4_property ) {
-			self::sync_ga4_behavior( $site_id, $token, $ga4_property, $period_days );
+		if ('' !== $ga4_property) {
+			self::sync_ga4_behavior($site_id, $token, $ga4_property, $period_days);
+		}
+
+		// 4b. Auto-sync Focus Keywords from WP-Admin (Rank Math / Yoast) before generating Action Plan.
+		$kw_res = self::sync_focus_keywords_from_wp($site_id, false);
+		if (is_wp_error($kw_res)) {
+			$errors[] = 'Focus KW: ' . $kw_res->get_error_message();
+		} elseif (!empty($kw_res['bridge_version']) && version_compare($kw_res['bridge_version'], '1.1.0', '<')) {
+			$errors[] = "Focus KW: Đã lấy {$kw_res['total_fetched']} từ khóa (Bridge bản cũ {$kw_res['bridge_version']} — hãy tải & cài lại swa-focus-bridge.zip v1.1.0 để quét đủ 100% Post/Page/CPT/Category).";
 		}
 
 		// 5. Auto-generate/refresh P1-P4 Action Plan tasks (deduplicated).
-		self::auto_generate_actions( $site_id, $period_days );
+		self::auto_generate_actions($site_id, $period_days);
 
-		$now = current_time( 'mysql' );
-		update_post_meta( $site_id, '_swa_last_synced_at', $now );
+		// 6. Evaluate post-fix status of all completed ('done') tasks against fresh GSC/GA4 data.
+		$post_fix_report = self::evaluate_fixed_tasks_report($site_id, $period_days);
 
-		if ( ! empty( $links ) ) {
+		$now = current_time('mysql');
+		update_post_meta($site_id, '_swa_last_synced_at', $now);
+
+		if (!empty($links)) {
 			global $wpdb;
 			$wpdb->update(
 				SWA_DB::links_table(),
-				array( 'last_synced_at' => $now ),
-				array( 'site_id' => $site_id ),
-				array( '%s' ),
-				array( '%d' )
+				array('last_synced_at' => $now),
+				array('site_id' => $site_id),
+				array('%s'),
+				array('%d')
 			);
 		}
 
 		return array(
-			'synced_rows' => count( $daily_buckets ),
-			'links_count' => count( $links ),
-			'last_synced' => $now,
-			'warnings'    => $errors,
+			'synced_rows'     => count($daily_buckets),
+			'links_count'     => count($links),
+			'last_synced'     => $now,
+			'warnings'        => $errors,
+			'post_fix_report' => $post_fix_report,
 		);
 	}
 
@@ -236,110 +254,113 @@ class SWA_Sync {
 	 *
 	 * @return array{code:string, label:string, reason:string}
 	 */
-	public static function classify_url( array $row ): array {
-		$curr_clicks      = (int) $row['curr_clicks'];
+	public static function classify_url(array $row): array
+	{
+		$curr_clicks = (int) $row['curr_clicks'];
 		$curr_impressions = (int) $row['curr_impressions'];
-		$curr_position    = (float) $row['curr_position'];
-		$curr_sessions    = (int) $row['curr_sessions'];
-		$curr_engaged     = (int) $row['curr_engaged_sessions'];
-		$curr_key_events  = (int) $row['curr_key_events'];
-		$curr_revenue     = (float) $row['curr_revenue'];
+		$curr_position = (float) $row['curr_position'];
+		$curr_sessions = (int) $row['curr_sessions'];
+		$curr_engaged = (int) $row['curr_engaged_sessions'];
+		$curr_key_events = (int) $row['curr_key_events'];
+		$curr_revenue = (float) $row['curr_revenue'];
 
-		$prev_clicks      = (int) $row['prev_clicks'];
+		$prev_clicks = (int) $row['prev_clicks'];
 		$prev_impressions = (int) $row['prev_impressions'];
-		$prev_sessions    = (int) $row['prev_sessions'];
+		$prev_sessions = (int) $row['prev_sessions'];
 
-		$ctr             = $curr_impressions > 0 ? ( $curr_clicks / $curr_impressions ) * 100 : 0.0;
-		$engagement_rate = $curr_sessions > 0 ? ( $curr_engaged / $curr_sessions ) * 100 : 0.0;
+		$ctr = $curr_impressions > 0 ? ($curr_clicks / $curr_impressions) * 100 : 0.0;
+		$engagement_rate = $curr_sessions > 0 ? ($curr_engaged / $curr_sessions) * 100 : 0.0;
 
-		$clicks_delta   = self::pct_change( $curr_clicks, $prev_clicks );
-		$impr_delta     = self::pct_change( $curr_impressions, $prev_impressions );
-		$sessions_delta = self::pct_change( $curr_sessions, $prev_sessions );
+		$clicks_delta = self::pct_change($curr_clicks, $prev_clicks);
+		$impr_delta = self::pct_change($curr_impressions, $prev_impressions);
+		$sessions_delta = self::pct_change($curr_sessions, $prev_sessions);
 
 		// Group E: Không có hiệu suất.
-		if ( $curr_impressions < 50 && $curr_clicks <= 2 && $curr_sessions <= 2 ) {
+		if ($curr_impressions < 50 && $curr_clicks <= 2 && $curr_sessions <= 2) {
 			return array(
-				'code'   => 'E',
-				'label'  => __( 'Nhóm E – Không hiệu suất', 'seo-web-analytics' ),
-				'reason' => __( 'Impressions & traffic quá thấp — cần kiểm tra index, internal link & chất lượng nội dung.', 'seo-web-analytics' ),
+				'code' => 'E',
+				'label' => __('Nhóm E – Không hiệu suất', 'seo-web-analytics'),
+				'reason' => __('Impressions & traffic quá thấp — cần kiểm tra index, internal link & chất lượng nội dung.', 'seo-web-analytics'),
 			);
 		}
 
 		// Group C: Đang suy giảm.
 		if (
-			( $prev_clicks >= 10 && $clicks_delta <= -15.0 ) ||
-			( $prev_sessions >= 10 && $sessions_delta <= -15.0 )
+			($prev_clicks >= 10 && $clicks_delta <= -15.0) ||
+			($prev_sessions >= 10 && $sessions_delta <= -15.0)
 		) {
 			return array(
-				'code'   => 'C',
-				'label'  => __( 'Nhóm C – Đang suy giảm', 'seo-web-analytics' ),
-				'reason' => __( 'Clicks hoặc Organic Sessions giảm >= 15% so với kỳ trước — cần điều tra ranking/SERP.', 'seo-web-analytics' ),
+				'code' => 'C',
+				'label' => __('Nhóm C – Đang suy giảm', 'seo-web-analytics'),
+				'reason' => __('Clicks hoặc Organic Sessions giảm >= 15% so với kỳ trước — cần điều tra ranking/SERP.', 'seo-web-analytics'),
 			);
 		}
 
 		// Group A: Đang tăng trưởng.
-		if ( $clicks_delta >= 10.0 && $impr_delta >= 5.0 && $sessions_delta >= 10.0 ) {
+		if ($clicks_delta >= 10.0 && $impr_delta >= 5.0 && $sessions_delta >= 10.0) {
 			return array(
-				'code'   => 'A',
-				'label'  => __( 'Nhóm A – Đang tăng trưởng', 'seo-web-analytics' ),
-				'reason' => __( 'Clicks, Impressions và Organic Sessions cùng tăng trưởng tích cực.', 'seo-web-analytics' ),
+				'code' => 'A',
+				'label' => __('Nhóm A – Đang tăng trưởng', 'seo-web-analytics'),
+				'reason' => __('Clicks, Impressions và Organic Sessions cùng tăng trưởng tích cực.', 'seo-web-analytics'),
 			);
 		}
 
 		// Group B: Có tiềm năng (Impressions cao, vị trí 5-20, CTR thấp).
-		if ( $curr_impressions >= 100 && $curr_position >= 5.0 && $curr_position <= 20.0 && $ctr < 2.5 ) {
+		if ($curr_impressions >= 100 && $curr_position >= 5.0 && $curr_position <= 20.0 && $ctr < 2.5) {
 			return array(
-				'code'   => 'B',
-				'label'  => __( 'Nhóm B – Có tiềm năng', 'seo-web-analytics' ),
-				'reason' => __( 'Impressions cao ở vị trí 5–20 nhưng CTR thấp (< 2.5%) — cơ hội tối ưu Title/Meta.', 'seo-web-analytics' ),
+				'code' => 'B',
+				'label' => __('Nhóm B – Có tiềm năng', 'seo-web-analytics'),
+				'reason' => __('Impressions cao ở vị trí 5–20 nhưng CTR thấp (< 2.5%) — cơ hội tối ưu Title/Meta.', 'seo-web-analytics'),
 			);
 		}
 
 		// Group D: Traffic kém chất lượng.
-		if ( $curr_sessions >= 10 && $engagement_rate < 35.0 && 0 === $curr_key_events && $curr_revenue <= 0 ) {
+		if ($curr_sessions >= 10 && $engagement_rate < 35.0 && 0 === $curr_key_events && $curr_revenue <= 0) {
 			return array(
-				'code'   => 'D',
-				'label'  => __( 'Nhóm D – Traffic kém chất lượng', 'seo-web-analytics' ),
-				'reason' => __( 'Có traffic nhưng Engagement Rate < 35% và chưa tạo Key Events.', 'seo-web-analytics' ),
+				'code' => 'D',
+				'label' => __('Nhóm D – Traffic kém chất lượng', 'seo-web-analytics'),
+				'reason' => __('Có traffic nhưng Engagement Rate < 35% và chưa tạo Key Events.', 'seo-web-analytics'),
 			);
 		}
 
 		return array(
-			'code'   => 'S',
-			'label'  => __( 'Ổn định', 'seo-web-analytics' ),
-			'reason' => __( 'Hiệu suất duy trì ổn định trong kỳ.', 'seo-web-analytics' ),
+			'code' => 'S',
+			'label' => __('Ổn định', 'seo-web-analytics'),
+			'reason' => __('Hiệu suất duy trì ổn định trong kỳ.', 'seo-web-analytics'),
 		);
 	}
 
 	/**
 	 * Calculate percentage change between current and previous value.
 	 */
-	public static function pct_change( float $current, float $previous ): float {
-		if ( $previous <= 0 ) {
+	public static function pct_change(float $current, float $previous): float
+	{
+		if ($previous <= 0) {
 			return $current > 0 ? 100.0 : 0.0;
 		}
-		return round( ( ( $current - $previous ) / $previous ) * 100, 1 );
+		return round((($current - $previous) / $previous) * 100, 1);
 	}
 
 	/**
 	 * Normalize URL or path into a clean lowercase path without trailing slash (except root '/').
 	 */
-	public static function normalize_path( string $url_or_path ): string {
-		$url_or_path = trim( $url_or_path );
-		if ( '' === $url_or_path ) {
+	public static function normalize_path(string $url_or_path): string
+	{
+		$url_or_path = trim($url_or_path);
+		if ('' === $url_or_path) {
 			return '/';
 		}
 
-		if ( preg_match( '#^https?://#i', $url_or_path ) ) {
-			$parsed = wp_parse_url( $url_or_path );
-			$path   = $parsed['path'] ?? '/';
+		if (preg_match('#^https?://#i', $url_or_path)) {
+			$parsed = wp_parse_url($url_or_path);
+			$path = $parsed['path'] ?? '/';
 		} else {
-			$path = strtok( $url_or_path, '?' ) ?: '/';
+			$path = strtok($url_or_path, '?') ?: '/';
 		}
 
-		$path = '/' . ltrim( strtolower( $path ), '/' );
-		if ( '/' !== $path ) {
-			$path = rtrim( $path, '/' );
+		$path = '/' . ltrim(strtolower($path), '/');
+		if ('/' !== $path) {
+			$path = rtrim($path, '/');
 		}
 
 		return $path;
@@ -357,142 +378,181 @@ class SWA_Sync {
 		array $path_map,
 		int $period_days = 28
 	) {
-		if ( '' === $gsc_site_url ) {
+		if ('' === $gsc_site_url) {
 			return 0;
 		}
 
-		$curr_end   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
-		$curr_start = gmdate( 'Y-m-d', strtotime( '-' . $period_days . ' days' ) );
-		$prev_end   = gmdate( 'Y-m-d', strtotime( $curr_start . ' -1 day' ) );
-		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -' . ( $period_days - 1 ) . ' days' ) );
+		$curr_end = gmdate('Y-m-d', strtotime('-1 day'));
+		$curr_start = gmdate('Y-m-d', strtotime('-' . $period_days . ' days'));
+		$prev_end = gmdate('Y-m-d', strtotime($curr_start . ' -1 day'));
+		$prev_start = gmdate('Y-m-d', strtotime($prev_end . ' -' . ($period_days - 1) . ' days'));
 
-		$curr_rows = SWA_GSC_Client::query( $token, $gsc_site_url, $curr_start, $curr_end, array( 'query', 'page' ), 2000 );
-		if ( is_wp_error( $curr_rows ) ) {
+		$curr_rows = SWA_GSC_Client::query($token, $gsc_site_url, $curr_start, $curr_end, array('query', 'page'), 2000);
+		if (is_wp_error($curr_rows)) {
 			return $curr_rows;
 		}
 
-		$prev_rows = SWA_GSC_Client::query( $token, $gsc_site_url, $prev_start, $prev_end, array( 'query', 'page' ), 2000 );
-		$prev_map  = array();
-		if ( ! is_wp_error( $prev_rows ) ) {
-			foreach ( $prev_rows as $r ) {
-				$q = mb_strtolower( trim( (string) ( $r['keys'][0] ?? '' ) ) );
-				$p = self::normalize_path( (string) ( $r['keys'][1] ?? '' ) );
-				if ( '' === $q ) {
+		$prev_rows = SWA_GSC_Client::query($token, $gsc_site_url, $prev_start, $prev_end, array('query', 'page'), 2000);
+		$prev_map = array();
+		if (!is_wp_error($prev_rows)) {
+			foreach ($prev_rows as $r) {
+				$q = mb_strtolower(trim((string) ($r['keys'][0] ?? '')));
+				$p = self::normalize_path((string) ($r['keys'][1] ?? ''));
+				if ('' === $q) {
 					continue;
 				}
-				$k = md5( $q ) . '|' . md5( $p );
-				$prev_map[ $k ] = array(
-					'clicks'      => (int) ( $r['clicks'] ?? 0 ),
-					'impressions' => (int) ( $r['impressions'] ?? 0 ),
-					'position'    => round( (float) ( $r['position'] ?? 0 ), 2 ),
+				$k = md5($q) . '|' . md5($p);
+				$prev_map[$k] = array(
+					'clicks' => (int) ($r['clicks'] ?? 0),
+					'impressions' => (int) ($r['impressions'] ?? 0),
+					'position' => round((float) ($r['position'] ?? 0), 2),
 				);
 			}
 		}
 
-		$brand_keywords = self::get_brand_keywords( $site_id, $gsc_site_url );
-		$merged         = array();
+		$brand_keywords = self::get_brand_keywords($site_id, $gsc_site_url);
+		$merged = array();
 
-		foreach ( $curr_rows as $r ) {
-			$query_raw = trim( (string) ( $r['keys'][0] ?? '' ) );
-			$page_raw  = trim( (string) ( $r['keys'][1] ?? '' ) );
-			if ( '' === $query_raw ) {
+		foreach ($curr_rows as $r) {
+			$query_raw = trim((string) ($r['keys'][0] ?? ''));
+			$page_raw = trim((string) ($r['keys'][1] ?? ''));
+			if ('' === $query_raw) {
 				continue;
 			}
 
-			$norm_path  = self::normalize_path( $page_raw );
-			$query_hash = md5( mb_strtolower( $query_raw ) );
-			$page_hash  = md5( $norm_path );
-			$key        = $query_hash . '|' . $page_hash;
+			$norm_path = self::normalize_path($page_raw);
+			$query_hash = md5(mb_strtolower($query_raw));
+			$page_hash = md5($norm_path);
+			$key = $query_hash . '|' . $page_hash;
 
-			$prev = $prev_map[ $key ] ?? array(
-				'clicks'      => 0,
+			$prev = $prev_map[$key] ?? array(
+				'clicks' => 0,
 				'impressions' => 0,
-				'position'    => 0.0,
+				'position' => 0.0,
 			);
 
-			$merged[ $key ] = array(
-				'link_id'          => $path_map[ $norm_path ] ?? 0,
-				'query'            => $query_raw,
-				'query_hash'       => $query_hash,
-				'page_url'         => $page_raw,
-				'page_hash'        => $page_hash,
-				'curr_clicks'      => (int) ( $r['clicks'] ?? 0 ),
-				'curr_impressions' => (int) ( $r['impressions'] ?? 0 ),
-				'curr_ctr'         => round( (float) ( $r['ctr'] ?? 0 ) * 100, 4 ),
-				'curr_position'    => round( (float) ( $r['position'] ?? 0 ), 2 ),
-				'prev_clicks'      => $prev['clicks'],
+			$clean_page_info = SWA_DB::normalize_url($page_raw);
+			$clean_page_url  = !empty($clean_page_info['url']) ? $clean_page_info['url'] : $page_raw;
+
+			$merged[$key] = array(
+				'link_id' => $path_map[$norm_path] ?? 0,
+				'query' => $query_raw,
+				'query_hash' => $query_hash,
+				'page_url' => $clean_page_url,
+				'page_hash' => $page_hash,
+				'curr_clicks' => (int) ($r['clicks'] ?? 0),
+				'curr_impressions' => (int) ($r['impressions'] ?? 0),
+				'curr_ctr' => round((float) ($r['ctr'] ?? 0) * 100, 4),
+				'curr_position' => round((float) ($r['position'] ?? 0), 2),
+				'prev_clicks' => $prev['clicks'],
 				'prev_impressions' => $prev['impressions'],
-				'prev_position'    => $prev['position'],
-				'intent'           => self::classify_intent( $query_raw, $brand_keywords ),
+				'prev_position' => $prev['position'],
+				'intent' => self::classify_intent($query_raw, $brand_keywords),
 			);
 		}
 
-		SWA_DB::replace_site_queries( $site_id, $period_days, array_values( $merged ) );
-		return count( $merged );
+		SWA_DB::replace_site_queries($site_id, $period_days, array_values($merged));
+		return count($merged);
 	}
 
 	/**
 	 * Build brand keywords list from _swa_brand_keywords meta and domain host.
 	 */
-	public static function get_brand_keywords( int $site_id, string $gsc_site_url = '' ): array {
+	public static function get_brand_keywords(int $site_id, string $gsc_site_url = ''): array
+	{
 		$list = array();
-		$raw  = (string) get_post_meta( $site_id, '_swa_brand_keywords', true );
-		if ( '' !== trim( $raw ) ) {
-			foreach ( explode( ',', $raw ) as $kw ) {
-				$kw = mb_strtolower( trim( $kw ) );
-				if ( '' !== $kw ) {
+		$raw = (string) get_post_meta($site_id, '_swa_brand_keywords', true);
+		if ('' !== trim($raw)) {
+			foreach (explode(',', $raw) as $kw) {
+				$kw = mb_strtolower(trim($kw));
+				if ('' !== $kw) {
 					$list[] = $kw;
 				}
 			}
 		}
 
-		$domain_url = (string) get_post_meta( $site_id, '_swa_domain_url', true );
-		$source     = $domain_url ?: $gsc_site_url;
-		if ( 0 === strpos( $source, 'sc-domain:' ) ) {
-			$host = substr( $source, 10 );
+		$domain_url = (string) get_post_meta($site_id, '_swa_domain_url', true);
+		$source = $domain_url ?: $gsc_site_url;
+		if (0 === strpos($source, 'sc-domain:')) {
+			$host = substr($source, 10);
 		} else {
-			$host = (string) wp_parse_url( $source, PHP_URL_HOST );
+			$host = (string) wp_parse_url($source, PHP_URL_HOST);
 		}
 
-		if ( '' !== $host ) {
-			$host = preg_replace( '/^www\./i', '', strtolower( $host ) );
-			$root = explode( '.', $host )[0] ?? '';
-			if ( strlen( $root ) >= 4 ) {
+		if ('' !== $host) {
+			$host = preg_replace('/^www\./i', '', strtolower($host));
+			$root = explode('.', $host)[0] ?? '';
+			if (strlen($root) >= 4) {
 				$list[] = $root;
 			}
 		}
 
-		return array_values( array_unique( $list ) );
+		return array_values(array_unique($list));
 	}
 
 	/**
 	 * Classify Search Intent: navigational, transactional, commercial, informational.
 	 */
-	public static function classify_intent( string $query, array $brand_keywords = array() ): string {
-		$q = mb_strtolower( trim( $query ) );
+	public static function classify_intent(string $query, array $brand_keywords = array()): string
+	{
+		$q = mb_strtolower(trim($query));
 
-		foreach ( $brand_keywords as $brand ) {
-			if ( '' !== $brand && false !== mb_strpos( $q, $brand ) ) {
+		foreach ($brand_keywords as $brand) {
+			if ('' !== $brand && false !== mb_strpos($q, $brand)) {
 				return 'navigational';
 			}
 		}
 
 		$transactional_terms = array(
-			'book', 'booking', 'buy', 'price', 'cost', 'ticket', 'tickets', 'rent', 'rental', 'hire', 'reserve', 'deal', 'discount',
-			'đặt', 'mua', 'giá', 'vé', 'thuê', 'bảng giá', 'khuyến mãi',
+			'book',
+			'booking',
+			'buy',
+			'price',
+			'cost',
+			'ticket',
+			'tickets',
+			'rent',
+			'rental',
+			'hire',
+			'reserve',
+			'deal',
+			'discount',
+			'đặt',
+			'mua',
+			'giá',
+			'vé',
+			'thuê',
+			'bảng giá',
+			'khuyến mãi',
 		);
-		foreach ( $transactional_terms as $term ) {
-			if ( preg_match( '/\b' . preg_quote( $term, '/' ) . '\b/u', $q ) ) {
+		foreach ($transactional_terms as $term) {
+			if (preg_match('/\b' . preg_quote($term, '/') . '\b/u', $q)) {
 				return 'transactional';
 			}
 		}
 
 		$commercial_terms = array(
-			'best', 'top', 'review', 'reviews', 'compare', 'vs', 'private', 'package', 'itinerary', 'tour', 'tours', 'charter', 'guide service',
-			'tốt nhất', 'so sánh', 'đánh giá', 'riêng tư', 'trọn gói',
+			'best',
+			'top',
+			'review',
+			'reviews',
+			'compare',
+			'vs',
+			'private',
+			'package',
+			'itinerary',
+			'tour',
+			'tours',
+			'charter',
+			'guide service',
+			'tốt nhất',
+			'so sánh',
+			'đánh giá',
+			'riêng tư',
+			'trọn gói',
 		);
-		foreach ( $commercial_terms as $term ) {
-			if ( preg_match( '/\b' . preg_quote( $term, '/' ) . '\b/u', $q ) ) {
+		foreach ($commercial_terms as $term) {
+			if (preg_match('/\b' . preg_quote($term, '/') . '\b/u', $q)) {
 				return 'commercial';
 			}
 		}
@@ -505,30 +565,31 @@ class SWA_Sync {
 	 *
 	 * @return string[]
 	 */
-	public static function get_query_buckets( array $row ): array {
-		$pos          = (float) $row['curr_position'];
-		$impr         = (int) $row['curr_impressions'];
-		$ctr          = (float) $row['curr_ctr'];
-		$curr_clicks  = (int) $row['curr_clicks'];
-		$prev_clicks  = (int) $row['prev_clicks'];
-		$clicks_delta = self::pct_change( $curr_clicks, $prev_clicks );
+	public static function get_query_buckets(array $row): array
+	{
+		$pos = (float) $row['curr_position'];
+		$impr = (int) $row['curr_impressions'];
+		$ctr = (float) $row['curr_ctr'];
+		$curr_clicks = (int) $row['curr_clicks'];
+		$prev_clicks = (int) $row['prev_clicks'];
+		$clicks_delta = self::pct_change($curr_clicks, $prev_clicks);
 
 		$buckets = array();
-		if ( $pos > 0 && $pos <= 3.0 ) {
+		if ($pos > 0 && $pos <= 3.0) {
 			$buckets[] = 'top1_3';
-		} elseif ( $pos > 3.0 && $pos <= 10.0 ) {
+		} elseif ($pos > 3.0 && $pos <= 10.0) {
 			$buckets[] = 'top4_10';
-		} elseif ( $pos > 10.0 && $pos <= 20.0 ) {
+		} elseif ($pos > 10.0 && $pos <= 20.0) {
 			$buckets[] = 'top11_20';
-		} elseif ( $pos > 20.0 && $pos <= 50.0 ) {
+		} elseif ($pos > 20.0 && $pos <= 50.0) {
 			$buckets[] = 'top21_50';
 		}
 
-		if ( $impr >= 100 && $ctr < 2.5 ) {
+		if ($impr >= 100 && $ctr < 2.5) {
 			$buckets[] = 'low_ctr';
 		}
 
-		if ( $prev_clicks >= 5 && $clicks_delta <= -20.0 ) {
+		if ($prev_clicks >= 5 && $clicks_delta <= -20.0) {
 			$buckets[] = 'dropped';
 		}
 
@@ -538,214 +599,246 @@ class SWA_Sync {
 	/**
 	 * Calculate smart priority score based on Search Intent, Impressions, and Position proximity.
 	 */
-	public static function calculate_priority_score( string $intent, int $impressions, float $position ): float {
+	public static function calculate_priority_score(string $intent, int $impressions, float $position): float
+	{
 		$intent_weights = array(
 			'transactional' => 3.0,
-			'commercial'    => 2.2,
-			'navigational'  => 1.2,
+			'commercial' => 2.2,
+			'navigational' => 1.2,
 			'informational' => 1.0,
 		);
-		$i_weight = $intent_weights[ $intent ] ?? 1.0;
-		$pos_prox = $position > 0 ? max( 0.3, min( 2.0, 22.0 / max( 3.0, $position ) ) ) : 0.5;
-		return round( log10( max( 10, $impressions ) ) * $i_weight * $pos_prox * 10, 1 );
+		$i_weight = $intent_weights[$intent] ?? 1.0;
+		$pos_prox = $position > 0 ? max(0.3, min(2.0, 22.0 / max(3.0, $position))) : 0.5;
+		return round(log10(max(10, $impressions)) * $i_weight * $pos_prox * 10, 1);
 	}
 
 	/**
 	 * Auto-synthesize P1-P4 SEO Action Plan tasks from Landing Pages & Queries (deduplicated).
 	 */
-	public static function auto_generate_actions( int $site_id = 0, int $days = 28 ): int {
-		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
-		$start_date = gmdate( 'Y-m-d', strtotime( '-' . $days . ' days' ) );
-		$prev_end   = gmdate( 'Y-m-d', strtotime( $start_date . ' -1 day' ) );
-		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -' . ( $days - 1 ) . ' days' ) );
+	public static function auto_generate_actions(int $site_id = 0, int $days = 28): int
+	{
+		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
+		$start_date = gmdate('Y-m-d', strtotime('-' . $days . ' days'));
+		$prev_end = gmdate('Y-m-d', strtotime($start_date . ' -1 day'));
+		$prev_start = gmdate('Y-m-d', strtotime($prev_end . ' -' . ($days - 1) . ' days'));
 
-		$links   = SWA_DB::get_links_performance( $site_id, $start_date, $end_date, $prev_start, $prev_end );
-		$queries = SWA_DB::get_site_queries( $site_id, $days );
+		$links = SWA_DB::get_links_performance($site_id, $start_date, $end_date, $prev_start, $prev_end);
+		$queries = SWA_DB::get_site_queries($site_id, $days);
 
 		// Build lookup map of existing actions by normalized key (plus URL-only fallback for URL-level tasks).
-		$existing         = SWA_DB::get_actions( $site_id );
-		$existing_map     = array();
+		$existing = SWA_DB::get_actions($site_id);
+		$existing_map = array();
 		$existing_url_map = array();
-		foreach ( $existing as $ex ) {
-			$norm_u = '' !== $ex['target_url'] ? self::normalize_path( $ex['target_url'] ) : '';
-			$k      = md5( strtolower( $ex['priority'] . '|' . $norm_u . '|' . trim( (string) $ex['target_query'] ) ) );
-			$existing_map[ $k ] = $ex;
-			if ( '' !== $norm_u ) {
-				$uk = md5( strtolower( $ex['priority'] . '|' . $norm_u ) );
-				if ( ! isset( $existing_url_map[ $uk ] ) ) {
-					$existing_url_map[ $uk ] = $ex;
+		foreach ($existing as $ex) {
+			$norm_u = '' !== $ex['target_url'] ? self::normalize_path($ex['target_url']) : '';
+			$k = md5(strtolower($ex['priority'] . '|' . $norm_u . '|' . trim((string) $ex['target_query'])));
+			$existing_map[$k] = $ex;
+			if ('' !== $norm_u) {
+				$uk = md5(strtolower($ex['priority'] . '|' . $norm_u));
+				if (!isset($existing_url_map[$uk])) {
+					$existing_url_map[$uk] = $ex;
 				}
 			}
 		}
 
+		// Index links by normalized path for Keyword Mapping check.
+		$links_by_path = array();
+		foreach ( $links as $lk_row ) {
+			$lp_path                   = self::normalize_path( (string) ( $lk_row['url'] ?? $lk_row['path'] ?? '/' ) );
+			$links_by_path[ $lp_path ] = $lk_row;
+		}
+
 		// Index queries by normalized page path and build cannibalization map BEFORE processing links.
 		$queries_by_path = array();
-		$query_pages     = array();
-		foreach ( $queries as &$qr_ref ) {
+		$query_pages = array();
+		foreach ($queries as &$qr_ref) {
 			$qr_ref['priority_score'] = self::calculate_priority_score(
 				(string) $qr_ref['intent'],
 				(int) $qr_ref['curr_impressions'],
 				(float) $qr_ref['curr_position']
 			);
-			$q_path = self::normalize_path( (string) $qr_ref['page_url'] );
-			$queries_by_path[ $q_path ][]          = $qr_ref;
-			$query_pages[ $qr_ref['query_hash'] ][] = $qr_ref;
+			$q_path = self::normalize_path((string) $qr_ref['page_url']);
+			$queries_by_path[$q_path][] = $qr_ref;
+			$query_pages[$qr_ref['query_hash']][] = $qr_ref;
 		}
-		unset( $qr_ref );
+		unset($qr_ref);
 
-		usort( $queries, static fn( $a, $b ) => $b['priority_score'] <=> $a['priority_score'] );
+		usort($queries, static fn($a, $b) => $b['priority_score'] <=> $a['priority_score']);
 
-		$created    = 0;
-		$add_action = static function ( array $task, bool $match_by_url = false ) use ( &$created, &$existing_map, &$existing_url_map, $site_id ): bool {
-			$norm_u = ! empty( $task['target_url'] ) ? self::normalize_path( $task['target_url'] ) : '';
-			$key    = md5( strtolower( $task['priority'] . '|' . $norm_u . '|' . trim( (string) ( $task['target_query'] ?? '' ) ) ) );
-			$ukey   = '' !== $norm_u ? md5( strtolower( $task['priority'] . '|' . $norm_u ) ) : '';
+		if (function_exists('set_time_limit')) {
+			@set_time_limit(120);
+		}
+		$created = 0;
+		$crawl_cache = array();
+		$gemini_calls = 0;
+		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls): bool {
+			$norm_u = !empty($task['target_url']) ? self::normalize_path($task['target_url']) : '';
+			$key = md5(strtolower($task['priority'] . '|' . $norm_u . '|' . trim((string) ($task['target_query'] ?? ''))));
+			$ukey = '' !== $norm_u ? md5(strtolower($task['priority'] . '|' . $norm_u)) : '';
 
-			$ex = $existing_map[ $key ] ?? ( ( $match_by_url && '' !== $ukey && isset( $existing_url_map[ $ukey ] ) ) ? $existing_url_map[ $ukey ] : null );
+			$ex = $existing_map[$key] ?? (($match_by_url && '' !== $ukey && isset($existing_url_map[$ukey])) ? $existing_url_map[$ukey] : null);
 
-			if ( $ex ) {
-				// Refresh concrete diagnosis/solution for untouched 'todo' tasks while keeping original baseline.
-				if ( 'todo' === $ex['status'] ) {
-					$task['id']            = (int) $ex['id'];
-					$task['site_id']       = (int) $ex['site_id'];
-					$task['status']        = 'todo';
-					$task['baseline_json'] = $ex['baseline_json'] ?: ( $task['baseline_json'] ?? '' );
-					SWA_DB::save_action( $task );
+			if ($ex) {
+				// Refresh concrete diagnosis/solution for untouched 'todo' tasks, or override stale 'in_progress' tasks when Keyword Mapping detects a mismatch.
+				$force_kw_fix = !empty($task['_force_kw_fix']);
+				unset($task['_force_kw_fix']);
+				if (('todo' === $ex['status'] || ($force_kw_fix && 'done' !== $ex['status'])) && !empty($ex['id'])) {
+					if (!empty($task['target_url'])) {
+						$task['cause'] = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
+					}
+					$task['id'] = (int) $ex['id'];
+					$task['site_id'] = (int) ($ex['site_id'] ?? $site_id);
+					$task['status'] = $ex['status'];
+					$task['baseline_json'] = !empty($ex['baseline_json']) ? $ex['baseline_json'] : ($task['baseline_json'] ?? '');
+					SWA_DB::save_action($task);
 				}
 				return false;
 			}
+			unset($task['_force_kw_fix']);
 
-			$existing_map[ $key ] = array( 'status' => 'todo', 'id' => 0 );
-			$task['site_id']      = $task['site_id'] ?? $site_id;
-			$task['status']       = 'todo';
-			SWA_DB::save_action( $task );
+			if (!empty($task['target_url'])) {
+				$task['cause'] = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
+			}
+
+			$existing_map[$key] = array('status' => 'done', 'id' => 0, 'site_id' => $site_id, 'baseline_json' => '');
+			$task['site_id'] = $task['site_id'] ?? $site_id;
+			$task['status'] = 'todo';
+			SWA_DB::save_action($task);
 			$created++;
 			return true;
 		};
 
 		$counts = array(
 			'p1_declining' => 0,
-			'p2_ctr'       => 0,
-			'p2_conv'      => 0,
-			'p2_page2'     => 0,
-			'p3_cannibal'  => 0,
-			'p3_top10'     => 0,
-			'p3_growth'    => 0,
-			'p3_gap'       => 0,
-			'p4_noperf'    => 0,
+			'p2_ctr' => 0,
+			'p2_conv' => 0,
+			'p2_page2' => 0,
+			'p3_cannibal' => 0,
+			'p3_top10' => 0,
+			'p3_growth' => 0,
+			'p3_gap' => 0,
+			'p4_noperf' => 0,
+			'p2_outdated' => 0,
+			'p3_missing_faq' => 0,
 		);
 
-		foreach ( $links as $row ) {
-			$cls          = SWA_Sync::classify_url( $row );
-			$clicks       = (int) $row['curr_clicks'];
-			$prev_clicks  = (int) $row['prev_clicks'];
-			$impr         = (int) $row['curr_impressions'];
-			$pos          = round( (float) $row['curr_position'], 1 );
-			$sessions     = (int) $row['curr_sessions'];
-			$prev_sess    = (int) $row['prev_sessions'];
-			$engaged      = (int) $row['curr_engaged_sessions'];
-			$key_events   = (int) $row['curr_key_events'];
-			$ctr          = $impr > 0 ? round( ( $clicks / $impr ) * 100, 2 ) : 0.0;
-			$eng_rate     = $sessions > 0 ? round( ( $engaged / $sessions ) * 100, 1 ) : 0.0;
-			$clicks_delta = self::pct_change( $clicks, $prev_clicks );
-			$sess_delta   = self::pct_change( $sessions, $prev_sess );
+		foreach ($links as $row) {
+			$cls = SWA_Sync::classify_url($row);
+			$clicks = (int) $row['curr_clicks'];
+			$prev_clicks = (int) $row['prev_clicks'];
+			$impr = (int) $row['curr_impressions'];
+			$pos = round((float) $row['curr_position'], 1);
+			$sessions = (int) $row['curr_sessions'];
+			$prev_sess = (int) $row['prev_sessions'];
+			$engaged = (int) $row['curr_engaged_sessions'];
+			$key_events = (int) $row['curr_key_events'];
+			$ctr = $impr > 0 ? round(($clicks / $impr) * 100, 2) : 0.0;
+			$eng_rate = $sessions > 0 ? round(($engaged / $sessions) * 100, 1) : 0.0;
+			$clicks_delta = self::pct_change($clicks, $prev_clicks);
+			$sess_delta = self::pct_change($sessions, $prev_sess);
 
 			$baseline = wp_json_encode(
 				array(
-					'clicks'   => $clicks,
-					'position' => $pos,
-					'sessions' => $sessions,
+					'scope'          => 'url',
+					'url_clicks'     => $clicks,
+					'url_position'   => $pos,
+					'url_sessions'   => $sessions,
+					'url_key_events' => $key_events,
 				)
 			);
 
-			$link_path   = self::normalize_path( (string) $row['path'] );
-			$url_queries = $queries_by_path[ $link_path ] ?? array();
+			$link_path = self::normalize_path((string) $row['path']);
+			$url_queries = $queries_by_path[$link_path] ?? array();
 
 			// P1: Critical - Trang mất traffic nghiêm trọng (tự động chỉ đích danh từ khóa tụt).
-			if ( 'C' === $cls['code'] && $counts['p1_declining'] < 5 ) {
+			if ('C' === $cls['code'] && $counts['p1_declining'] < 5) {
 				$dropped_q = array_filter(
 					$url_queries,
-					static fn( $q ) => ( (int) $q['prev_clicks'] - (int) $q['curr_clicks'] ) > 0 || ( (float) $q['curr_position'] - (float) $q['prev_position'] ) >= 1.5
+					static fn($q) => ((int) $q['prev_clicks'] - (int) $q['curr_clicks']) > 0 || ((float) $q['curr_position'] - (float) $q['prev_position']) >= 1.5
 				);
 				usort(
 					$dropped_q,
-					static fn( $a, $b ) => ( (int) $b['prev_clicks'] - (int) $b['curr_clicks'] ) <=> ( (int) $a['prev_clicks'] - (int) $a['curr_clicks'] )
+					static fn($a, $b) => ((int) $b['prev_clicks'] - (int) $b['curr_clicks']) <=> ((int) $a['prev_clicks'] - (int) $a['curr_clicks'])
 				);
-				$top_dropped     = array_slice( $dropped_q, 0, 3 );
+				$top_dropped = array_slice($dropped_q, 0, 3);
 				$dropped_details = array();
-				$dropped_names   = array();
-				foreach ( $top_dropped as $dq ) {
-					$diff_c            = (int) $dq['curr_clicks'] - (int) $dq['prev_clicks'];
-					$p_pos             = round( (float) $dq['prev_position'], 1 );
-					$c_pos             = round( (float) $dq['curr_position'], 1 );
-					$dropped_names[]   = $dq['query'];
+				$dropped_names = array();
+				foreach ($top_dropped as $dq) {
+					$diff_c = (int) $dq['curr_clicks'] - (int) $dq['prev_clicks'];
+					$p_pos = round((float) $dq['prev_position'], 1);
+					$c_pos = round((float) $dq['curr_position'], 1);
+					$dropped_names[] = $dq['query'];
 					$dropped_details[] = "'{$dq['query']}' ({$diff_c} clicks, Pos {$p_pos} → {$c_pos})";
 				}
 
-				$q_summary  = ! empty( $dropped_details ) ? ' Từ khóa giảm mạnh: ' . implode( '; ', $dropped_details ) . '.' : '';
-				$kw_action  = ! empty( $dropped_names )
-					? 'Mở bài viết này trong WordPress, đưa chính xác các từ khóa đang tụt (' . implode( ', ', $dropped_names ) . ') vào thẻ H2 và 100 chữ đầu tiên; cập nhật giá/lịch trình mới nhất, thêm 2–3 Internal Link từ bài liên quan và bấm Request Indexing.'
+				$q_summary = !empty($dropped_details) ? ' Từ khóa giảm mạnh: ' . implode('; ', $dropped_details) . '.' : '';
+				$kw_action = !empty($dropped_names)
+					? 'Mở bài viết này trong WordPress, đưa chính xác các từ khóa đang tụt (' . implode(', ', $dropped_names) . ') vào thẻ H2 và 100 chữ đầu tiên; cập nhật giá/lịch trình mới nhất, thêm 2–3 Internal Link từ bài liên quan và bấm Request Indexing.'
 					: 'Mở bài viết này trong WordPress, kiểm tra lại thẻ Title/H1, cập nhật nội dung & hình ảnh mới nhất rồi bấm Request Indexing trong GSC.';
-				$prev_impr  = (int) $row['prev_impressions'];
-				$cause_auto = ( $prev_impr > 0 && $impr < $prev_impr * 0.7 )
+				$prev_impr = (int) $row['prev_impressions'];
+				$cause_auto = ($prev_impr > 0 && $impr < $prev_impr * 0.7)
 					? 'Lượng hiển thị (Impressions) giảm sâu — dấu hiệu rớt hạng trên diện rộng hoặc thay đổi nhu cầu tìm kiếm.'
 					: 'Tụt hạng ở nhóm từ khóa mang lại click chính hoặc mất CTR trên SERP.';
 
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $row['site_id'],
-						'priority'           => 'P1',
-						'title'              => 'Suy giảm traffic nghiêm trọng: ' . $row['path'],
-						'evidence'           => "Clicks: {$prev_clicks} → {$clicks} ({$clicks_delta}%), Org. Sessions: {$prev_sess} → {$sessions} ({$sess_delta}%), Pos: {$pos}.{$q_summary}",
-						'target_url'         => $row['url'],
-						'target_query'       => implode( ', ', $dropped_names ),
-						'cause'              => $cause_auto,
-						'solution'           => $kw_action,
-						'expected_kpi'       => 'Phục hồi tối thiểu 80% lượng Clicks & Organic Sessions kỳ trước trong 14–28 ngày.',
-						'measurement_method' => 'So sánh Clicks, Position và Organic Sessions tại cột Before → Nay sau 14 và 28 ngày kể từ ngày tối ưu.',
-						'baseline_json'      => $baseline,
-					),
-					true
-				) ) {
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $row['site_id'],
+							'priority' => 'P1',
+							'title' => 'Suy giảm traffic nghiêm trọng: ' . $row['path'],
+							'evidence' => "Clicks: {$prev_clicks} → {$clicks} ({$clicks_delta}%), Org. Sessions: {$prev_sess} → {$sessions} ({$sess_delta}%), Pos: {$pos}.{$q_summary}",
+							'target_url' => $row['url'],
+							'target_query' => implode(', ', $dropped_names),
+							'cause' => $cause_auto,
+							'solution' => $kw_action,
+							'expected_kpi' => 'Phục hồi tối thiểu 80% lượng Clicks & Organic Sessions kỳ trước trong 14–28 ngày.',
+							'measurement_method' => 'So sánh Clicks, Position và Organic Sessions tại cột Before → Nay sau 14 và 28 ngày kể từ ngày tối ưu.',
+							'baseline_json' => $baseline,
+						),
+						true
+					)
+				) {
 					$counts['p1_declining']++;
 				}
 			}
 
 			// P2: High - Nhóm B (Impr cao, CTR thấp) hoặc Nhóm D (Traffic kém chất lượng / không chuyển đổi).
-			if ( 'B' === $cls['code'] && $counts['p2_ctr'] < 4 ) {
+			if ('B' === $cls['code'] && $counts['p2_ctr'] < 4) {
 				$impr_q = $url_queries;
-				usort( $impr_q, static fn( $a, $b ) => (int) $b['curr_impressions'] <=> (int) $a['curr_impressions'] );
-				$top_impr_q = array_slice( $impr_q, 0, 2 );
-				$main_kw    = $top_impr_q[0]['query'] ?? '';
-				$kw_hint    = ! empty( $top_impr_q )
-					? ' Từ khóa nhiều hiển thị nhất: ' . implode( ', ', array_map( static fn( $x ) => "'{$x['query']}' ({$x['curr_impressions']} impr, Pos " . round( (float) $x['curr_position'], 1 ) . ')', $top_impr_q ) ) . '.'
+				usort($impr_q, static fn($a, $b) => (int) $b['curr_impressions'] <=> (int) $a['curr_impressions']);
+				$top_impr_q = array_slice($impr_q, 0, 2);
+				$main_kw = $top_impr_q[0]['query'] ?? '';
+				$kw_hint = !empty($top_impr_q)
+					? ' Từ khóa nhiều hiển thị nhất: ' . implode(', ', array_map(static fn($x) => "'{$x['query']}' ({$x['curr_impressions']} impr, Pos " . round((float) $x['curr_position'], 1) . ')', $top_impr_q)) . '.'
 					: '';
 				$title_suggestion = '' !== $main_kw
 					? "Đặt '{$main_kw}' ở đầu thẻ SEO Title, thêm con số/lợi ích (VD: 'Giá Tốt 2026', 'Đón Tận Nơi', 'Review Thực Tế') vào Title & Meta Description, đồng thời bật FAQ Schema."
 					: 'Đặt từ khóa chính ở đầu thẻ SEO Title, thêm lợi ích/USP (giá tốt, hủy miễn phí, đón tận nơi) vào Meta Description và bật FAQ Schema.';
 
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $row['site_id'],
-						'priority'           => 'P2',
-						'title'              => 'Impressions cao nhưng CTR thấp: ' . $row['path'],
-						'evidence'           => "Impressions: {$impr}, CTR: {$ctr}%, Vị trí TB: {$pos}, Clicks: {$clicks}.{$kw_hint}",
-						'target_url'         => $row['url'],
-						'target_query'       => $main_kw,
-						'cause'              => 'Title và Meta Description chưa đủ nổi bật hoặc chưa khớp đúng từ khóa người dùng đang tìm kiếm nhiều nhất.',
-						'solution'           => $title_suggestion,
-						'expected_kpi'       => 'Tăng CTR lên >= 3.0% và đẩy vị trí trung bình vào Top 8.',
-						'measurement_method' => 'Theo dõi CTR, Clicks và Average Position của URL trong Tab 02 sau 14–28 ngày.',
-						'baseline_json'      => $baseline,
-					),
-					true
-				) ) {
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $row['site_id'],
+							'priority' => 'P2',
+							'title' => 'Impressions cao nhưng CTR thấp: ' . $row['path'],
+							'evidence' => "Impressions: {$impr}, CTR: {$ctr}%, Vị trí TB: {$pos}, Clicks: {$clicks}.{$kw_hint}",
+							'target_url' => $row['url'],
+							'target_query' => $main_kw,
+							'cause' => 'Title và Meta Description chưa đủ nổi bật hoặc chưa khớp đúng từ khóa người dùng đang tìm kiếm nhiều nhất.',
+							'solution' => $title_suggestion,
+							'expected_kpi' => 'Tăng CTR lên >= 3.0% và đẩy vị trí trung bình vào Top 8.',
+							'measurement_method' => 'Theo dõi CTR, Clicks và Average Position của URL trong Tab 02 sau 14–28 ngày.',
+							'baseline_json' => $baseline,
+						),
+						true
+					)
+				) {
 					$counts['p2_ctr']++;
 				}
-			} elseif ( 'D' === $cls['code'] && $counts['p2_conv'] < 4 ) {
+			} elseif ('D' === $cls['code'] && $counts['p2_conv'] < 4) {
 				$has_comm = false;
-				foreach ( $url_queries as $uq ) {
-					if ( in_array( $uq['intent'], array( 'transactional', 'commercial' ), true ) ) {
+				foreach ($url_queries as $uq) {
+					if (in_array($uq['intent'], array('transactional', 'commercial'), true)) {
 						$has_comm = true;
 						break;
 					}
@@ -754,187 +847,358 @@ class SWA_Sync {
 					? 'Trang đang đón đúng khách có nhu cầu đặt/mua nhưng thiếu điểm chốt: đưa bảng giá tóm tắt, nút Đặt Tour & nút Chat WhatsApp nổi lên ngay màn hình đầu tiên (Above the fold), rút gọn đoạn mở bài xuống dưới 3 dòng.'
 					: 'Trang đang đón khách tìm hiểu thông tin (Informational) nên thoát nhanh: chèn ngay khối "Tour gợi ý liên quan" + nút tư vấn WhatsApp ở sau đoạn 1 và giữa bài để dẫn khách sang trang đặt dịch vụ.';
 
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $row['site_id'],
-						'priority'           => 'P2',
-						'title'              => 'Landing page có traffic nhưng chuyển đổi/tương tác kém: ' . $row['path'],
-						'evidence'           => "Org. Sessions: {$sessions}, Engagement Rate: {$eng_rate}%, Key Events: {$key_events}.",
-						'target_url'         => $row['url'],
-						'target_query'       => '',
-						'cause'              => $has_comm
-							? 'Khách có ý định mua nhưng thiếu bảng giá/CTA rõ ràng ở đầu trang.'
-							: 'Khách tìm thông tin đọc xong rồi thoát vì thiếu khối điều hướng sang tour/dịch vụ liên quan.',
-						'solution'           => $conv_solution,
-						'expected_kpi'       => 'Nâng Engagement Rate >= 45% và phát sinh Key Events từ trang này.',
-						'measurement_method' => 'Theo dõi Engagement Rate, Avg. Time & sự kiện WhatsApp/Form trên Tab 06 sau 14–28 ngày.',
-						'baseline_json'      => $baseline,
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $row['site_id'],
+							'priority' => 'P2',
+							'title' => 'Landing page có traffic nhưng chuyển đổi/tương tác kém: ' . $row['path'],
+							'evidence' => "Org. Sessions: {$sessions}, Engagement Rate: {$eng_rate}%, Key Events: {$key_events}.",
+							'target_url' => $row['url'],
+							'target_query' => '',
+							'cause' => $has_comm
+								? 'Khách có ý định mua nhưng thiếu bảng giá/CTA rõ ràng ở đầu trang.'
+								: 'Khách tìm thông tin đọc xong rồi thoát vì thiếu khối điều hướng sang tour/dịch vụ liên quan.',
+							'solution' => $conv_solution,
+							'expected_kpi' => 'Nâng Engagement Rate >= 45% và phát sinh Key Events từ trang này.',
+							'measurement_method' => 'Theo dõi Engagement Rate, Avg. Time & sự kiện WhatsApp/Form trên Tab 06 sau 14–28 ngày.',
+							'baseline_json' => $baseline,
+						)
 					)
-				) ) {
+				) {
 					$counts['p2_conv']++;
 				}
 			}
 
 			// P3: Traffic Growth (Nhóm A) - Mở rộng Topic Cluster.
-			if ( 'A' === $cls['code'] && $counts['p3_growth'] < 3 ) {
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $row['site_id'],
-						'priority'           => 'P3',
-						'title'              => 'Mở rộng Topic Cluster cho trang đang tăng trưởng: ' . $row['path'],
-						'evidence'           => "Clicks: {$prev_clicks} → {$clicks} (+{$clicks_delta}%), Org. Sessions: {$prev_sess} → {$sessions} (+{$sess_delta}%).",
-						'target_url'         => $row['url'],
-						'target_query'       => '',
-						'cause'              => 'Trang đang được Google đánh giá cao và tăng trưởng đều — cơ hội nhân rộng chủ đề.',
-						'solution'           => 'Viết thêm 2–3 bài viết vệ tinh xoay quanh chủ đề này và đặt Internal Link trỏ về trang đích để củng cố Topic Cluster.',
-						'expected_kpi'       => 'Duy trì đà tăng trưởng >= 20% và mở rộng thêm từ khóa Top 10.',
-						'measurement_method' => 'Theo dõi tổng lượng Clicks & số từ khóa mới của cụm chủ đề trong Tab 02 & Tab 03 sau 28 ngày.',
-						'baseline_json'      => $baseline,
+			if ('A' === $cls['code'] && $counts['p3_growth'] < 3) {
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $row['site_id'],
+							'priority' => 'P3',
+							'title' => 'Mở rộng Topic Cluster cho trang đang tăng trưởng: ' . $row['path'],
+							'evidence' => "Clicks: {$prev_clicks} → {$clicks} (+{$clicks_delta}%), Org. Sessions: {$prev_sess} → {$sessions} (+{$sess_delta}%).",
+							'target_url' => $row['url'],
+							'target_query' => '',
+							'cause' => 'Trang đang được Google đánh giá cao và tăng trưởng đều — cơ hội nhân rộng chủ đề.',
+							'solution' => 'Viết thêm 2–3 bài viết vệ tinh xoay quanh chủ đề này và đặt Internal Link trỏ về trang đích để củng cố Topic Cluster.',
+							'expected_kpi' => 'Duy trì đà tăng trưởng >= 20% và mở rộng thêm từ khóa Top 10.',
+							'measurement_method' => 'Theo dõi tổng lượng Clicks & số từ khóa mới của cụm chủ đề trong Tab 02 & Tab 03 sau 28 ngày.',
+							'baseline_json' => $baseline,
+						)
 					)
-				) ) {
+				) {
 					$counts['p3_growth']++;
 				}
 			}
 
 			// P4: Low - Nhóm E (Chưa có hiệu suất / Mở rộng Topical Authority).
-			if ( 'E' === $cls['code'] && $counts['p4_noperf'] < 3 ) {
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $row['site_id'],
-						'priority'           => 'P4',
-						'title'              => 'Mở rộng nội dung & độ phủ từ khóa cho trang hiệu suất thấp: ' . $row['path'],
-						'evidence'           => "Impressions: {$impr}, Clicks: {$clicks}, Org. Sessions: {$sessions}.",
-						'target_url'         => $row['url'],
-						'target_query'       => '',
-						'cause'              => 'Trang mới, thiếu liên kết nội bộ (Internal Link) hoặc chủ đề chưa đủ chiều sâu (Topical Authority).',
-						'solution'           => 'Bổ sung bài viết vệ tinh trong Content Cluster trỏ internal link về trang này; mở rộng nội dung giải đáp câu hỏi người dùng.',
-						'expected_kpi'       => 'Đạt >= 200 Impressions/tháng và bắt đầu có thứ hạng Top 20.',
-						'measurement_method' => 'Kiểm tra Impressions và số lượng Query mới phát sinh trong Tab 03 sau 28–60 ngày.',
-						'baseline_json'      => $baseline,
+			if ('E' === $cls['code'] && $counts['p4_noperf'] < 3) {
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $row['site_id'],
+							'priority' => 'P4',
+							'title' => 'Mở rộng nội dung & độ phủ từ khóa cho trang hiệu suất thấp: ' . $row['path'],
+							'evidence' => "Impressions: {$impr}, Clicks: {$clicks}, Org. Sessions: {$sessions}.",
+							'target_url' => $row['url'],
+							'target_query' => '',
+							'cause' => 'Trang mới, thiếu liên kết nội bộ (Internal Link) hoặc chủ đề chưa đủ chiều sâu (Topical Authority).',
+							'solution' => 'Bổ sung bài viết vệ tinh trong Content Cluster trỏ internal link về trang này; mở rộng nội dung giải đáp câu hỏi người dùng.',
+							'expected_kpi' => 'Đạt >= 200 Impressions/tháng và bắt đầu có thứ hạng Top 20.',
+							'measurement_method' => 'Kiểm tra Impressions và số lượng Query mới phát sinh trong Tab 03 sau 28–60 ngày.',
+							'baseline_json' => $baseline,
+						)
 					)
-				) ) {
+				) {
 					$counts['p4_noperf']++;
 				}
 			}
 		}
 
-		// Sort queries by smart priority score (already computed above).
-		usort( $queries, static fn( $a, $b ) => $b['priority_score'] <=> $a['priority_score'] );
+		// P2 (Outdated Year) & P3 (Missing FAQ / FAQPage Schema) on top-impression landing pages.
+		$links_by_impr = $links;
+		usort($links_by_impr, static fn($a, $b) => ((int) ($b['curr_impressions'] ?? 0)) <=> ((int) ($a['curr_impressions'] ?? 0)));
+		$curr_year       = (int) gmdate('Y');
+		$freshness_budget = 12;
+		foreach ($links_by_impr as $row) {
+			if ($counts['p2_outdated'] >= 4 && $counts['p3_missing_faq'] >= 4) {
+				break;
+			}
+			$impr = (int) ($row['curr_impressions'] ?? 0);
+			if ($impr < 100) {
+				break;
+			}
+			$row_url  = (string) ($row['url'] ?? '');
+			$row_path = self::normalize_path((string) ($row['path'] ?? $row_url));
+			if ('' === $row_url || preg_match('#^/(contact|lien-he|about|gioi-thieu|privacy|chinh-sach|terms|dieu-khoan|cart|checkout|my-account)/?$#i', $row_path)) {
+				continue;
+			}
+			if (!isset($crawl_cache[$row_path])) {
+				if ($freshness_budget <= 0) {
+					continue;
+				}
+				--$freshness_budget;
+				$crawl_cache[$row_path] = self::crawl_url_diagnostics($row_url, (string) ($row['primary_keyword'] ?? ''));
+			}
+			$crawl_res = $crawl_cache[$row_path];
+			if (($crawl_res['http_status'] ?? 0) >= 400 || 0 === ($crawl_res['http_status'] ?? 0)) {
+				continue;
+			}
 
-		foreach ( $queries as $qr ) {
-			$buckets     = self::get_query_buckets( $qr );
-			$impr        = (int) $qr['curr_impressions'];
-			$clicks      = (int) $qr['curr_clicks'];
-			$pos         = round( (float) $qr['curr_position'], 1 );
-			$score       = $qr['priority_score'];
-			$is_cannibal = isset( $query_pages[ $qr['query_hash'] ] ) && count( $query_pages[ $qr['query_hash'] ] ) >= 2;
-			$baseline    = wp_json_encode(
+			$clicks     = (int) ($row['curr_clicks'] ?? 0);
+			$pos        = round((float) ($row['curr_position'] ?? 0), 1);
+			$sessions   = (int) ($row['curr_sessions'] ?? 0);
+			$key_events = (int) ($row['curr_key_events'] ?? 0);
+			$ctr        = $impr > 0 ? round(($clicks / $impr) * 100, 2) : 0.0;
+			$baseline   = wp_json_encode(
 				array(
-					'clicks'   => $clicks,
-					'position' => $pos,
+					'scope'          => 'url',
+					'url_clicks'     => $clicks,
+					'url_position'   => $pos,
+					'url_sessions'   => $sessions,
+					'url_key_events' => $key_events,
 				)
 			);
 
-			// P2: Từ khóa vị trí 11-20.
+			if (!empty($crawl_res['is_outdated_year']) && $counts['p2_outdated'] < 4) {
+				$old_yrs_str = implode(', ', (array) ($crawl_res['outdated_years'] ?? array()));
+				if (
+					$add_action(
+						array(
+							'site_id'            => (int) $row['site_id'],
+							'priority'           => 'P2',
+							'title'              => "Cập nhật nội dung năm cũ ({$old_yrs_str} → {$curr_year}): " . $row['path'],
+							'evidence'           => "Impressions: {$impr}, Clicks: {$clicks}, CTR: {$ctr}%, Pos: {$pos}. Title/Meta/Heading đang chứa năm {$old_yrs_str} và chưa có năm {$curr_year}.",
+							'target_url'         => $row_url,
+							'target_query'       => '',
+							'cause'              => "Nội dung/Title vẫn hiển thị năm cũ ({$old_yrs_str}) trong khi hiện tại là {$curr_year}, làm giảm độ tin cậy và tỷ lệ click trên SERP.",
+							'solution'           => "Cập nhật năm {$curr_year} trong SEO Title, Meta Description, Heading H1/H2 và rà soát lại giá vé/lịch trình thực tế năm {$curr_year}.",
+							'expected_kpi'       => "Làm mới tín hiệu Freshness năm {$curr_year}, cải thiện CTR và giữ vững thứ hạng.",
+							'measurement_method' => 'Kiểm tra lại CTR, Clicks & Position của URL trong Tab 01/02 sau 14–28 ngày.',
+							'baseline_json'      => $baseline,
+						),
+						true
+					)
+				) {
+					$counts['p2_outdated']++;
+				}
+			}
+
+			if (!empty($crawl_res['missing_faq']) && $counts['p3_missing_faq'] < 4) {
+				$faq_status = (!$crawl_res['has_faq_section'] && !$crawl_res['has_faq_schema'])
+					? 'Thiếu cả mục FAQ hiển thị (H2/H3) lẫn FAQPage Schema'
+					: (!$crawl_res['has_faq_schema'] ? 'Có mục Hỏi-Đáp nhưng thiếu FAQPage Schema JSON-LD' : 'Có Schema nhưng thiếu mục FAQ hiển thị trên trang');
+				if (
+					$add_action(
+						array(
+							'site_id'            => (int) $row['site_id'],
+							'priority'           => 'P3',
+							'title'              => 'Bổ sung mục FAQ & FAQPage Schema: ' . $row['path'],
+							'evidence'           => "Impressions: {$impr}, Clicks: {$clicks}, Pos: {$pos}. {$faq_status}.",
+							'target_url'         => $row_url,
+							'target_query'       => '',
+							'cause'              => "{$faq_status}, làm giảm cơ hội hiển thị Rich Snippets và trích dẫn trên AI Search.",
+							'solution'           => 'Thêm 3–5 câu hỏi thường gặp (H2/H3 có dấu ?) sát nhu cầu người dùng và bật FAQPage Schema (Rank Math / JSON-LD).',
+							'expected_kpi'       => 'Bổ sung đủ FAQ hiển thị + FAQPage Schema hợp lệ, hỗ trợ tăng CTR và AI Visibility.',
+							'measurement_method' => 'Kiểm tra lại Rich Results / CTR & Clicks của URL sau 14–28 ngày.',
+							'baseline_json'      => $baseline,
+						),
+						true
+					)
+				) {
+					$counts['p3_missing_faq']++;
+				}
+			}
+		}
+
+		// Sort queries by smart priority score (already computed above).
+		usort($queries, static fn($a, $b) => $b['priority_score'] <=> $a['priority_score']);
+
+		foreach ($queries as $qr) {
+			$buckets = self::get_query_buckets($qr);
+			$impr = (int) $qr['curr_impressions'];
+			$clicks = (int) $qr['curr_clicks'];
+			$pos = round((float) $qr['curr_position'], 1);
+			$score = $qr['priority_score'];
+			$is_cannibal = isset($query_pages[$qr['query_hash']]) && count($query_pages[$qr['query_hash']]) >= 2;
+			$q_norm_p    = self::normalize_path((string) $qr['page_url']);
+			$q_link_row  = $links_by_path[$q_norm_p] ?? array();
+			$baseline    = wp_json_encode(
+				array(
+					'scope'          => 'query',
+					'query_position' => $pos,
+					'query_clicks'   => $clicks,
+					'url_sessions'   => (int) ($q_link_row['curr_sessions'] ?? 0),
+					'url_key_events' => (int) ($q_link_row['curr_key_events'] ?? 0),
+				)
+			);
+
+			// P2: Từ khóa vị trí 11-20 (chỉ đề xuất tối ưu khi đã xác định đúng Focus Keyword, Search Intent & URL).
 			if ( in_array( 'top11_20', $buckets, true ) && $impr >= 50 && $counts['p2_page2'] < 4 ) {
-				if ( $add_action(
-					array(
+				$km = self::evaluate_keyword_mapping(
+					(string) $qr['query'],
+					(string) $qr['page_url'],
+					$links_by_path,
+					$query_pages[ $qr['query_hash'] ] ?? array()
+				);
+
+				if ( $km['aligned'] && 'wp_admin' === $km['kw_source'] ) {
+					$task_payload = array(
 						'site_id'            => (int) $qr['site_id'],
 						'priority'           => 'P2',
 						'title'              => "Đẩy từ khóa Trang 2 lên Top 10: '{$qr['query']}'",
-						'evidence'           => "Điểm ưu tiên: {$score} · Vị trí TB: {$pos}, Impressions: {$impr}, Clicks: {$clicks}.",
+						'evidence'           => "Điểm ưu tiên: {$score} · Vị trí TB: {$pos}, Impressions: {$impr}, Clicks: {$clicks}. Focus KW (WP-Admin): {$km['primary_keyword']} | Intent: {$km['query_intent']}.",
 						'target_url'         => $qr['page_url'],
 						'target_query'       => $qr['query'],
-						'cause'              => 'Nội dung chưa phủ đủ ngữ cảnh (semantic) của từ khóa hoặc thiếu internal link anchor text liên quan.',
+						'cause'              => 'Đã xác minh đúng Focus Keyword & Search Intent, nhưng nội dung cần bổ sung ngữ cảnh (semantic) hoặc internal link để vào Top 10.',
 						'solution'           => 'Cập nhật thêm section chuyên sâu chứa từ khóa mục tiêu, tối ưu Heading H2/H3 và trỏ thêm 3–5 internal link từ các bài liên quan.',
 						'expected_kpi'       => 'Đẩy vị trí từ khóa từ ' . $pos . ' vào Top 1–10 trong 28 ngày.',
-						'measurement_method' => 'Kiểm tra Position & Clicks của từ khóa trong Tab 03 sau 14 và 28 ngày.',
+						'measurement_method' => 'Kiểm tra Position & Clicks của từ khóa trong Tab 02 sau 14 và 28 ngày.',
 						'baseline_json'      => $baseline,
-					)
-				) ) {
+					);
+				} elseif ( ! $km['aligned'] ) {
+					$pillar_hint  = '' !== $km['recommended_url'] ? $km['recommended_url'] : 'trang trụ cột đúng chủ đề';
+					$task_payload = array(
+						'site_id'            => (int) $qr['site_id'],
+						'priority'           => 'P2',
+						'title'              => "[Keyword Mapping] Lệch Focus Keyword / Intent: '{$qr['query']}' trên {$km['page_path']}",
+						'evidence'           => "Vị trí TB: {$pos}, Impressions: {$impr}, Clicks: {$clicks}. Từ khóa chính của trang: '{$km['primary_keyword']}' | {$km['reason']}.",
+						'target_url'         => $qr['page_url'],
+						'target_query'       => $qr['query'],
+						'cause'              => "GSC Query '{$qr['query']}' chỉ là hành vi tìm kiếm thực tế, không phải từ khóa mục tiêu của {$km['page_path']} ({$km['reason']}).",
+						'solution'           => "KHÔNG tối ưu '{$qr['query']}' làm từ khóa chính của trang này. Giữ đúng chủ đề '{$km['primary_keyword']}' và đặt Internal Link với anchor '{$qr['query']}' trỏ về {$pillar_hint}.",
+						'expected_kpi'       => "Google xếp hạng đúng trang trụ cột ({$pillar_hint}) cho query '{$qr['query']}'.",
+						'measurement_method' => 'Kiểm tra URL xếp hạng cho query trong Tab 02 sau 14–28 ngày.',
+						'baseline_json'      => $baseline,
+						'_force_kw_fix'      => true,
+					);
+				} else {
+					$task_payload = array(
+						'site_id'            => (int) $qr['site_id'],
+						'priority'           => 'P2',
+						'title'              => "[Xác minh Keyword Mapping] Kiểm tra từ khóa mục tiêu cho {$km['page_path']}",
+						'evidence'           => "GSC ghi nhận query '{$qr['query']}' (Pos {$pos}, {$impr} impr) nhưng URL chưa đồng bộ Focus Keyword từ WP-Admin.",
+						'target_url'         => $qr['page_url'],
+						'target_query'       => $qr['query'],
+						'cause'              => 'GSC Query chỉ phản ánh tìm kiếm thực tế, chưa thể kết luận là từ khóa mục tiêu chính trước khi đối chiếu Focus Keyword trong WP-Admin.',
+						'solution'           => 'Kiểm tra cấu hình WP-Admin Username / Application Password của Domain (SEO Analytics → Websites) rồi bấm Sync Now để tự động lấy Focus Keyword từ Rank Math / Yoast trước khi sửa nội dung.',
+						'expected_kpi'       => 'Xác định chính xác Focus Keyword & Search Intent cho URL.',
+						'measurement_method' => 'Sau khi có Focus Keyword, bấm Sync Now để hệ thống sinh đề xuất tối ưu chính xác.',
+						'baseline_json'      => $baseline,
+						'_force_kw_fix'      => true,
+					);
+				}
+
+				if ( $add_action( $task_payload ) ) {
 					$counts['p2_page2']++;
 				}
 			}
 
 			// P3: Medium - Xung đột từ khóa (Cannibalization) — chỉ đích danh URL chính & URL phụ gây nhiễu.
-			if ( $is_cannibal && $counts['p3_cannibal'] < 4 ) {
-				$competing = $query_pages[ $qr['query_hash'] ];
+			if ($is_cannibal && $counts['p3_cannibal'] < 4) {
+				$competing = $query_pages[$qr['query_hash']];
 				usort(
 					$competing,
-					static function ( $a, $b ) {
-						if ( (int) $b['curr_clicks'] !== (int) $a['curr_clicks'] ) {
+					static function ($a, $b) {
+						if ((int) $b['curr_clicks'] !== (int) $a['curr_clicks']) {
 							return (int) $b['curr_clicks'] <=> (int) $a['curr_clicks'];
 						}
 						return (float) $a['curr_position'] <=> (float) $b['curr_position'];
 					}
 				);
-				$winner      = $competing[0];
-				$losers      = array_slice( $competing, 1 );
-				$winner_path = self::normalize_path( (string) $winner['page_url'] );
-				$loser_paths = array_map( static fn( $l ) => self::normalize_path( (string) $l['page_url'] ) . ' (Pos ' . round( (float) $l['curr_position'], 1 ) . ')', $losers );
-				$cnt         = count( $competing );
+				$winner = $competing[0];
+				$losers = array_slice($competing, 1);
+				$winner_path = self::normalize_path((string) $winner['page_url']);
+				$loser_paths = array_map(static fn($l) => self::normalize_path((string) $l['page_url']) . ' (Pos ' . round((float) $l['curr_position'], 1) . ')', $losers);
+				$cnt = count($competing);
 
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $qr['site_id'],
-						'priority'           => 'P3',
-						'title'              => "Xử lý xung đột từ khóa: '{$qr['query']}'",
-						'evidence'           => "Điểm ưu tiên: {$score} · {$cnt} URL cạnh tranh. Trang mạnh nhất: {$winner_path} (Pos " . round( (float) $winner['curr_position'], 1 ) . ", {$winner['curr_clicks']} clicks) vs Trang phụ: " . implode( ', ', $loser_paths ) . '.',
-						'target_url'         => $winner['page_url'],
-						'target_query'       => $qr['query'],
-						'cause'              => 'Nhiều trang trùng lặp Search Intent khiến Google phân tán sức mạnh xếp hạng.',
-						'solution'           => "Giữ '{$winner_path}' làm trang chính. Mở các trang phụ (" . implode( ', ', $loser_paths ) . "), chèn Internal Link dùng anchor text '{$qr['query']}' trỏ về '{$winner_path}' và bỏ từ khóa này khỏi H1/Title của trang phụ.",
-						'expected_kpi'       => "Tập trung toàn bộ thứ hạng về '{$winner_path}' và đẩy vào Top 3–5.",
-						'measurement_method' => 'Kiểm tra cảnh báo Trùng từ khóa tại Tab 03 & Tab 04 sau 28 ngày.',
-						'baseline_json'      => $baseline,
+				if (
+					$add_action(
+						array(
+							'site_id' => (int) $qr['site_id'],
+							'priority' => 'P3',
+							'title' => "Xử lý xung đột từ khóa: '{$qr['query']}'",
+							'evidence' => "Điểm ưu tiên: {$score} · {$cnt} URL cạnh tranh. Trang mạnh nhất: {$winner_path} (Pos " . round((float) $winner['curr_position'], 1) . ", {$winner['curr_clicks']} clicks) vs Trang phụ: " . implode(', ', $loser_paths) . '.',
+							'target_url' => $winner['page_url'],
+							'target_query' => $qr['query'],
+							'cause' => 'Nhiều trang trùng lặp Search Intent khiến Google phân tán sức mạnh xếp hạng.',
+							'solution' => "Giữ '{$winner_path}' làm trang chính. Mở các trang phụ (" . implode(', ', $loser_paths) . "), chèn Internal Link dùng anchor text '{$qr['query']}' trỏ về '{$winner_path}' và bỏ từ khóa này khỏi H1/Title của trang phụ.",
+							'expected_kpi' => "Tập trung toàn bộ thứ hạng về '{$winner_path}' và đẩy vào Top 3–5.",
+							'measurement_method' => 'Kiểm tra cảnh báo Trùng từ khóa tại Tab 03 & Tab 04 sau 28 ngày.',
+							'baseline_json' => $baseline,
+						)
 					)
-				) ) {
+				) {
 					$counts['p3_cannibal']++;
 				}
 			}
 
-			// P3: Top 4-10 đẩy lên Top 3.
-			if ( in_array( 'top4_10', $buckets, true ) && $impr >= 50 && $counts['p3_top10'] < 4 ) {
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $qr['site_id'],
-						'priority'           => 'P3',
-						'title'              => "Mở rộng Content Cluster & đẩy Top 3: '{$qr['query']}'",
-						'evidence'           => "Điểm ưu tiên: {$score} · Vị trí TB: {$pos} (Top 4–10), Impressions: {$impr}, Clicks: {$clicks}.",
-						'target_url'         => $qr['page_url'],
-						'target_query'       => $qr['query'],
-						'cause'              => 'Đã có uy tín trên trang 1 nhưng cần củng cố Content Cluster và trải nghiệm UX để bứt phá lên Top 1–3.',
-						'solution'           => 'Cập nhật nội dung mới nhất (năm/giá/lịch trình), tối ưu tốc độ/UX trên mobile và thêm liên kết từ cụm chủ đề liên quan.',
-						'expected_kpi'       => 'Đẩy vị trí lên Top 1–3 và tăng tối thiểu 25% Clicks.',
-						'measurement_method' => 'So sánh Position & Clicks của từ khóa trong Tab 03 và Before → Nay tại Tab 05.',
-						'baseline_json'      => $baseline,
-					)
-				) ) {
-					$counts['p3_top10']++;
+			// P3: Top 4-10 đẩy lên Top 3 (chỉ đề xuất khi đã xác minh đúng Focus Keyword & Intent).
+			if (in_array('top4_10', $buckets, true) && $impr >= 50 && $counts['p3_top10'] < 4) {
+				$km_top10 = self::evaluate_keyword_mapping(
+					(string) $qr['query'],
+					(string) $qr['page_url'],
+					$links_by_path,
+					$query_pages[$qr['query_hash']] ?? array()
+				);
+				if ($km_top10['aligned'] && 'wp_admin' === $km_top10['kw_source']) {
+					if (
+						$add_action(
+							array(
+								'site_id' => (int) $qr['site_id'],
+								'priority' => 'P3',
+								'title' => "Mở rộng Content Cluster & đẩy Top 3: '{$qr['query']}'",
+								'evidence' => "Điểm ưu tiên: {$score} · Vị trí TB: {$pos} (Top 4–10), Impressions: {$impr}, Clicks: {$clicks}. Khớp Focus KW: {$km_top10['primary_keyword']}.",
+								'target_url' => $qr['page_url'],
+								'target_query' => $qr['query'],
+								'cause' => 'Đã khớp Focus Keyword & Search Intent trên trang 1, cần củng cố Content Cluster và trải nghiệm UX để bứt phá lên Top 1–3.',
+								'solution' => 'Cập nhật nội dung mới nhất (năm/giá/lịch trình), tối ưu tốc độ/UX trên mobile và thêm liên kết từ cụm chủ đề liên quan.',
+								'expected_kpi' => 'Đẩy vị trí lên Top 1–3 và tăng tối thiểu 25% Clicks.',
+								'measurement_method' => 'So sánh Position & Clicks của từ khóa trong Tab 02 & Tab 04.',
+								'baseline_json' => $baseline,
+							)
+						)
+					) {
+						$counts['p3_top10']++;
+					}
 				}
 			}
 
-			// P3: Content Gap (Query >= 50 impressions nhưng ranking > 20 hoặc trỏ về trang chủ /).
-			$q_path = self::normalize_path( (string) $qr['page_url'] );
-			if ( $impr >= 50 && ( $pos > 20.0 || ( '/' === $q_path && 'navigational' !== $qr['intent'] && $pos > 10.0 ) ) && $counts['p3_gap'] < 4 ) {
-				if ( $add_action(
-					array(
-						'site_id'            => (int) $qr['site_id'],
-						'priority'           => 'P3',
-						'title'              => "Bổ sung bài viết chuyên biệt (Content Gap): '{$qr['query']}'",
-						'evidence'           => "Điểm ưu tiên: {$score} · Impressions: {$impr}, Vị trí TB: {$pos} trên URL {$q_path}.",
-						'target_url'         => $qr['page_url'],
-						'target_query'       => $qr['query'],
-						'cause'              => 'Website chưa có trang landing page đáp ứng đúng Search Intent của từ khóa này nên Google xếp hạng sâu hoặc trỏ về trang chung.',
-						'solution'           => 'Xây dựng bài viết / landing page mới chuyên sâu cho từ khóa này và liên kết nội bộ từ trang chủ hoặc bài liên quan.',
-						'expected_kpi'       => 'URL mới được index và lọt Top 10–15 trong 28–45 ngày.',
-						'measurement_method' => 'Kiểm tra URL mới xuất hiện cho query này trong Tab 03 & Tab 04 sau 28 ngày.',
-						'baseline_json'      => $baseline,
-					)
-				) ) {
-					$counts['p3_gap']++;
+			// P3: Content Gap (Query >= 50 impressions nhưng ranking > 20 hoặc trỏ về trang chủ /, và chưa có URL nào sở hữu Focus Keyword này).
+			$q_path = self::normalize_path((string) $qr['page_url']);
+			if ($impr >= 50 && ($pos > 20.0 || ('/' === $q_path && 'navigational' !== $qr['intent'] && $pos > 10.0)) && $counts['p3_gap'] < 4) {
+				$km_gap = self::evaluate_keyword_mapping((string) $qr['query'], (string) $qr['page_url'], $links_by_path);
+				$already_has_owner = '' !== $km_gap['recommended_url'] && !empty($links_by_path[self::normalize_path($km_gap['recommended_url'])]['primary_keyword']);
+				if (!$already_has_owner) {
+					if (
+						$add_action(
+							array(
+								'site_id' => (int) $qr['site_id'],
+								'priority' => 'P3',
+								'title' => "Bổ sung bài viết chuyên biệt (Content Gap): '{$qr['query']}'",
+								'evidence' => "Điểm ưu tiên: {$score} · Impressions: {$impr}, Vị trí TB: {$pos} trên URL {$q_path}.",
+								'target_url' => $qr['page_url'],
+								'target_query' => $qr['query'],
+								'cause' => 'Website chưa có trang landing page sở hữu Focus Keyword & đáp ứng đúng Search Intent của từ khóa này nên Google xếp hạng sâu hoặc trỏ về trang chung.',
+								'solution' => 'Xây dựng bài viết / landing page mới chuyên sâu cho từ khóa này và liên kết nội bộ từ trang chủ hoặc bài liên quan.',
+								'expected_kpi' => 'URL mới được index và lọt Top 10–15 trong 28–45 ngày.',
+								'measurement_method' => 'Kiểm tra URL mới xuất hiện cho query này trong Tab 02 & Tab 03 sau 28 ngày.',
+								'baseline_json' => $baseline,
+							)
+						)
+					) {
+						$counts['p3_gap']++;
+					}
 				}
 			}
+		}
+
+		// Refresh concrete Internal Linking tasks if whole-site link graph has been scanned.
+		if ( $site_id > 0 && '' !== (string) get_post_meta( $site_id, '_swa_internal_link_graph', true ) ) {
+			$il_res   = SWA_Content::build_internal_link_plan( $site_id, true );
+			$created += (int) ( $il_res['created'] ?? 0 );
 		}
 
 		return $created;
@@ -943,21 +1207,22 @@ class SWA_Sync {
 	/**
 	 * Sync GA4 Device & Event Behavior breakdown for a site and period_days.
 	 */
-	public static function sync_ga4_behavior( int $site_id, string $token, string $ga4_property, int $period_days = 28 ): void {
-		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
-		$start_date = gmdate( 'Y-m-d', strtotime( '-' . $period_days . ' days' ) );
+	public static function sync_ga4_behavior(int $site_id, string $token, string $ga4_property, int $period_days = 28): void
+	{
+		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
+		$start_date = gmdate('Y-m-d', strtotime('-' . $period_days . ' days'));
 
-		$devices     = SWA_GA4_Client::run_organic_report( $token, $ga4_property, $start_date, $end_date, array( 'deviceCategory' ), 20 );
-		$events      = SWA_GA4_Client::run_organic_events_report( $token, $ga4_property, $start_date, $end_date, 100 );
-		$ai_referral = SWA_GA4_Client::run_ai_referral_report( $token, $ga4_property, $start_date, $end_date );
+		$devices = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('deviceCategory'), 20);
+		$events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $start_date, $end_date, 100);
+		$ai_referral = SWA_GA4_Client::run_ai_referral_report($token, $ga4_property, $start_date, $end_date);
 
 		$payload = array(
-			'devices' => is_wp_error( $devices ) ? array() : $devices,
-			'events'  => is_wp_error( $events ) ? array() : $events,
+			'devices' => is_wp_error($devices) ? array() : $devices,
+			'events' => is_wp_error($events) ? array() : $events,
 		);
 
-		update_post_meta( $site_id, '_swa_ga4_behavior_' . $period_days, wp_json_encode( $payload ) );
-		update_post_meta( $site_id, '_swa_ga4_ai_referral_' . $period_days, wp_json_encode( is_wp_error( $ai_referral ) ? array() : $ai_referral ) );
+		update_post_meta($site_id, '_swa_ga4_behavior_' . $period_days, wp_json_encode($payload));
+		update_post_meta($site_id, '_swa_ga4_ai_referral_' . $period_days, wp_json_encode(is_wp_error($ai_referral) ? array() : $ai_referral));
 	}
 
 	/**
@@ -972,51 +1237,52 @@ class SWA_Sync {
 		string $end_date,
 		int $limit = 150
 	): void {
-		$base_domain = (string) get_post_meta( $site_id, '_swa_domain_url', true );
-		if ( '' === $base_domain && 0 === strpos( $gsc_site_url, 'http' ) ) {
+		$base_domain = (string) get_post_meta($site_id, '_swa_domain_url', true);
+		if ('' === $base_domain && 0 === strpos($gsc_site_url, 'http')) {
 			$base_domain = $gsc_site_url;
-		} elseif ( '' === $base_domain && 0 === strpos( $gsc_site_url, 'sc-domain:' ) ) {
-			$base_domain = 'https://' . substr( $gsc_site_url, 10 );
+		} elseif ('' === $base_domain && 0 === strpos($gsc_site_url, 'sc-domain:')) {
+			$base_domain = 'https://' . substr($gsc_site_url, 10);
 		}
 
 		$discovered = array();
 
-		if ( '' !== $gsc_site_url ) {
-			$gsc_pages = SWA_GSC_Client::query( $token, $gsc_site_url, $start_date, $end_date, array( 'page' ), $limit );
-			if ( ! is_wp_error( $gsc_pages ) ) {
-				foreach ( $gsc_pages as $row ) {
+		if ('' !== $gsc_site_url) {
+			$gsc_pages = SWA_GSC_Client::query($token, $gsc_site_url, $start_date, $end_date, array('page'), $limit);
+			if (!is_wp_error($gsc_pages)) {
+				foreach ($gsc_pages as $row) {
 					$url = $row['keys'][0] ?? '';
-					if ( '' !== $url && ! self::is_ignored_path( $url ) ) {
+					if ('' !== $url && !self::is_ignored_path($url)) {
 						$discovered[] = $url;
 					}
 				}
 			}
 		}
 
-		if ( '' !== $ga4_property ) {
-			$ga4_pages = SWA_GA4_Client::run_organic_report( $token, $ga4_property, $start_date, $end_date, array( 'pagePath' ), $limit );
-			if ( ! is_wp_error( $ga4_pages ) ) {
-				foreach ( $ga4_pages as $row ) {
+		if ('' !== $ga4_property) {
+			$ga4_pages = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('pagePath'), $limit);
+			if (!is_wp_error($ga4_pages)) {
+				foreach ($ga4_pages as $row) {
 					$path = $row['pagePath'] ?? '';
-					if ( '' !== $path && ! self::is_ignored_path( $path ) ) {
+					if ('' !== $path && !self::is_ignored_path($path)) {
 						$discovered[] = $path;
 					}
 				}
 			}
 		}
 
-		if ( ! empty( $discovered ) ) {
-			SWA_DB::sync_site_links( $site_id, $discovered, $base_domain );
+		if (!empty($discovered)) {
+			SWA_DB::sync_site_links($site_id, $discovered, $base_domain);
 		}
 	}
 
 	/**
 	 * Skip WordPress internal/system paths during auto-discovery.
 	 */
-	private static function is_ignored_path( string $url_or_path ): bool {
-		$path = self::normalize_path( $url_or_path );
-		foreach ( array( '/wp-admin', '/wp-login', '/wp-json', '/wp-content' ) as $prefix ) {
-			if ( 0 === strpos( $path, $prefix ) ) {
+	private static function is_ignored_path(string $url_or_path): bool
+	{
+		$path = self::normalize_path($url_or_path);
+		foreach (array('/wp-admin', '/wp-login', '/wp-json', '/wp-content') as $prefix) {
+			if (0 === strpos($path, $prefix)) {
 				return true;
 			}
 		}
@@ -1026,23 +1292,667 @@ class SWA_Sync {
 	/**
 	 * Ensure bucket exists in array.
 	 */
-	private static function ensure_bucket( array &$buckets, string $key, int $site_id, int $link_id, string $date ): void {
-		if ( ! isset( $buckets[ $key ] ) ) {
-			$buckets[ $key ] = array(
-				'site_id'                 => $site_id,
-				'link_id'                 => $link_id,
-				'metric_date'             => $date,
-				'gsc_clicks'              => 0,
-				'gsc_impressions'         => 0,
-				'gsc_ctr'                 => 0.0,
-				'gsc_position'            => 0.0,
-				'ga4_sessions'            => 0,
-				'ga4_engaged_sessions'    => 0,
-				'ga4_engagement_rate'     => 0.0,
+	private static function ensure_bucket(array &$buckets, string $key, int $site_id, int $link_id, string $date): void
+	{
+		if (!isset($buckets[$key])) {
+			$buckets[$key] = array(
+				'site_id' => $site_id,
+				'link_id' => $link_id,
+				'metric_date' => $date,
+				'gsc_clicks' => 0,
+				'gsc_impressions' => 0,
+				'gsc_ctr' => 0.0,
+				'gsc_position' => 0.0,
+				'ga4_sessions' => 0,
+				'ga4_engaged_sessions' => 0,
+				'ga4_engagement_rate' => 0.0,
 				'ga4_avg_engagement_time' => 0.0,
-				'ga4_key_events'          => 0,
-				'ga4_revenue'             => 0.0,
+				'ga4_key_events' => 0,
+				'ga4_revenue' => 0.0,
 			);
 		}
+	}
+
+	/**
+	 * Validate Keyword Mapping against the exact Focus Keyword synced from WP-Admin (Rank Math / Yoast).
+	 */
+	public static function evaluate_keyword_mapping(
+		string $query,
+		string $page_url,
+		array $links_by_path,
+		array $query_pages_for_hash = array()
+	): array {
+		$page_path = self::normalize_path( $page_url );
+		$link_row  = $links_by_path[ $page_path ] ?? array();
+		$manual_kw = trim( (string) ( $link_row['primary_keyword'] ?? '' ) );
+		$manual_in = trim( (string) ( $link_row['target_intent'] ?? '' ) );
+
+		$page_intent  = '' !== $manual_in ? $manual_in : self::infer_page_intent( $page_path, (string) ( $link_row['label'] ?? '' ) );
+		$query_intent = self::classify_intent( $query );
+		$slug_words   = trim( str_replace( array( '/', '-', '_' ), ' ', $page_path ) );
+		$effective_kw = '' !== $manual_kw ? $manual_kw : ( '' !== $slug_words ? $slug_words : (string) ( $link_row['label'] ?? 'homepage' ) );
+		$kw_source    = '' !== $manual_kw ? 'wp_admin' : 'slug_guardrail';
+
+		$tokenize = static function ( string $str ): array {
+			$stop = array( 'in', 'at', 'of', 'the', 'for', 'and', 'or', 'to', 'a', 'an', 'with', 'from', 'by', 'on', 'va', 'o', 'tai', 'cho', 'cua', 'la', 'khi' );
+			$raw  = preg_split( '/[\s,.;:!?\/\-_]+/u', mb_strtolower( $str ) );
+			$out  = array();
+			foreach ( is_array( $raw ) ? $raw : array() as $t ) {
+				if ( mb_strlen( $t ) >= 2 && ! in_array( $t, $stop, true ) ) {
+					$out[] = $t;
+				}
+			}
+			return array_values( array_unique( $out ) );
+		};
+
+		$q_compact  = preg_replace( '/\s+/u', '', mb_strtolower( $query ) );
+		$pk_compact = preg_replace( '/\s+/u', '', mb_strtolower( $effective_kw ) );
+		$q_tokens   = $tokenize( $query );
+		$pk_tokens  = $tokenize( $effective_kw );
+
+		$matched_pk       = 0;
+		$missing_specific = array();
+		foreach ( $pk_tokens as $pt ) {
+			if ( in_array( $pt, $q_tokens, true ) || false !== mb_strpos( (string) $q_compact, $pt ) ) {
+				++$matched_pk;
+			} else {
+				$missing_specific[] = $pt;
+			}
+		}
+
+		$recommended_url = '';
+		$best_score      = -1;
+		foreach ( $links_by_path as $cand_path => $cand_row ) {
+			if ( $cand_path === $page_path ) {
+				continue;
+			}
+			$cand_url = (string) ( $cand_row['url'] ?? '' );
+			if ( '' === $cand_url ) {
+				continue;
+			}
+			$cand_kw = trim( (string) ( $cand_row['primary_keyword'] ?? '' ) );
+			$cand_kw = '' !== $cand_kw ? $cand_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $cand_path ) );
+			$cand_tk = $tokenize( $cand_kw );
+			$sc      = ( '/' === $cand_path ) ? 2 : 0;
+			if ( '' !== $cand_kw && mb_strtolower( $cand_kw ) === mb_strtolower( trim( $query ) ) ) {
+				$sc += 10;
+			}
+			foreach ( $q_tokens as $qt ) {
+				if ( in_array( $qt, $cand_tk, true ) || false !== mb_strpos( preg_replace( '/\s+/u', '', mb_strtolower( $cand_kw ) ), $qt ) ) {
+					$sc += 2;
+				}
+			}
+			foreach ( $cand_tk as $ct ) {
+				if ( ! in_array( $ct, $q_tokens, true ) && false === mb_strpos( (string) $q_compact, $ct ) ) {
+					--$sc;
+				}
+			}
+			if ( $sc > $best_score ) {
+				$best_score      = $sc;
+				$recommended_url = $cand_url;
+			}
+		}
+
+		$aligned = true;
+		$reasons = array();
+
+		if ( 'wp_admin' === $kw_source && ! empty( $pk_tokens ) ) {
+			$overlap_ratio = $matched_pk / count( $pk_tokens );
+			if ( $overlap_ratio < 0.6 && false === mb_strpos( (string) $q_compact, (string) $pk_compact ) ) {
+				$aligned   = false;
+				$reasons[] = "Không khớp Focus Keyword từ WP-Admin ('{$manual_kw}')";
+			}
+		}
+
+		$specific_modifiers = array( 'wow', 'pass', 'combo', 'buffet', 'vip', 'private', 'sunset', 'night', 'review', 'guide', 'tips', 'map', 'schedule', 'hours', 'faq' );
+		$sub_mods_missing   = array_intersect( $missing_specific, $specific_modifiers );
+		if ( '/' !== $page_path && ( ! empty( $sub_mods_missing ) || ( count( $missing_specific ) >= 2 && count( $q_tokens ) < count( $pk_tokens ) ) ) ) {
+			$aligned   = false;
+			$reasons[] = 'Query rộng hơn chủ đề chuyên biệt của trang phụ (thiếu: ' . implode( ', ', array_slice( $missing_specific, 0, 3 ) ) . ')';
+		}
+
+		$is_explicit_info = (bool) preg_match( '/\b(how|what|why|when|where|guide|tips|review|reviews|blog|worth|cach|kinh nghiem|huong dan|la gi|co nen)\b/iu', $query );
+		if ( 'informational' === $page_intent && 'transactional' === $query_intent ) {
+			$aligned   = false;
+			$reasons[] = 'Lệch Search Intent (Query muốn đặt/mua nhưng trang thiên về thông tin)';
+		} elseif ( 'transactional' === $page_intent && 'informational' === $query_intent && $is_explicit_info && '/' !== $page_path ) {
+			$aligned   = false;
+			$reasons[] = 'Lệch Search Intent (Query tìm hiểu thông tin/hướng dẫn nhưng trang bán hàng/vé)';
+		}
+
+		return array(
+			'aligned'         => $aligned,
+			'kw_source'       => $kw_source,
+			'primary_keyword' => $effective_kw,
+			'page_path'       => $page_path,
+			'page_intent'     => $page_intent,
+			'query_intent'    => $query_intent,
+			'reason'          => ! empty( $reasons ) ? implode( '; ', $reasons ) : 'Khớp Focus Keyword & Search Intent',
+			'recommended_url' => $recommended_url,
+		);
+	}
+
+	/**
+	 * Sync exact Rank Math / Yoast Focus Keywords from local DB or remote WP-Admin REST Bridge.
+	 */
+	public static function sync_focus_keywords_from_wp( int $site_id, bool $run_actions = true ) {
+		if ( $site_id <= 0 ) {
+			return new WP_Error( 'swa_invalid_site', __( 'Chưa chọn Domain.', 'seo-web-analytics' ) );
+		}
+
+		$domain_url = rtrim( (string) get_post_meta( $site_id, '_swa_domain_url', true ), '/' );
+		if ( '' === $domain_url ) {
+			return new WP_Error( 'swa_no_domain', __( 'Domain chưa cấu hình Domain URL gốc.', 'seo-web-analytics' ) );
+		}
+
+		$target_host    = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $domain_url, PHP_URL_HOST ) ) );
+		$local_host     = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) );
+		$kw_by_path     = array();
+		$bridge_version = '';
+
+		if ( '' !== $target_host && $target_host === $local_host ) {
+			global $wpdb;
+			$rows = $wpdb->get_results(
+				"SELECT p.ID, pm.meta_value
+				FROM {$wpdb->postmeta} pm
+				INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+				WHERE p.post_status = 'publish'
+				AND pm.meta_key IN ('rank_math_focus_keyword', '_yoast_wpseo_focuskw')
+				AND pm.meta_value != ''",
+				ARRAY_A
+			);
+			foreach ( is_array( $rows ) ? $rows : array() as $r ) {
+				$kw = trim( explode( ',', (string) $r['meta_value'] )[0] ?? '' );
+				if ( '' !== $kw ) {
+					$p_url = (string) get_permalink( (int) $r['ID'] );
+					if ( '' !== $p_url ) {
+						$kw_by_path[ self::normalize_path( $p_url ) ] = $kw;
+					}
+				}
+			}
+
+			$trows = $wpdb->get_results(
+				"SELECT tm.term_id, tm.meta_value, tt.taxonomy
+				FROM {$wpdb->termmeta} tm
+				INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id
+				WHERE tm.meta_key IN ('rank_math_focus_keyword', '_yoast_wpseo_focuskw')
+				AND tm.meta_value != ''",
+				ARRAY_A
+			);
+			foreach ( is_array( $trows ) ? $trows : array() as $tr ) {
+				$tkw = trim( explode( ',', (string) $tr['meta_value'] )[0] ?? '' );
+				if ( '' !== $tkw ) {
+					$t_url = get_term_link( (int) $tr['term_id'], (string) $tr['taxonomy'] );
+					if ( ! is_wp_error( $t_url ) && '' !== $t_url ) {
+						$kw_by_path[ self::normalize_path( (string) $t_url ) ] = $tkw;
+					}
+				}
+			}
+		} else {
+			$wp_user = trim( (string) get_post_meta( $site_id, '_swa_wp_user', true ) );
+			$wp_pass = trim( (string) get_post_meta( $site_id, '_swa_wp_app_pass', true ) );
+			if ( '' === $wp_user || '' === $wp_pass ) {
+				return new WP_Error( 'swa_no_wp_auth', __( 'Chưa nhập WP-Admin Username & Application Password trong cấu hình Domain (SEO Analytics → Websites).', 'seo-web-analytics' ) );
+			}
+
+			$endpoint = $domain_url . '/wp-json/swa-bridge/v1/focus-keywords';
+			$resp     = wp_remote_get(
+				$endpoint,
+				array(
+					'timeout'   => 15,
+					'sslverify' => false,
+					'headers'   => array(
+						'Authorization' => 'Basic ' . base64_encode( $wp_user . ':' . $wp_pass ),
+					),
+				)
+			);
+
+			if ( is_wp_error( $resp ) ) {
+				return $resp;
+			}
+			$code = (int) wp_remote_retrieve_response_code( $resp );
+			if ( 404 === $code ) {
+				return new WP_Error( 'swa_no_bridge', __( 'Website đích chưa cài đoạn code Mini-Bridge (/wp-json/swa-bridge/v1/focus-keywords). Mở cấu hình Domain để copy đoạn code dán vào website đích.', 'seo-web-analytics' ) );
+			}
+			if ( 401 === $code || 403 === $code ) {
+				return new WP_Error( 'swa_wp_auth_err', "Đăng nhập WP-Admin thất bại (HTTP {$code}). Kiểm tra lại Username & Application Password." );
+			}
+			if ( 200 !== $code ) {
+				return new WP_Error( 'swa_wp_rest_err', "Lỗi kết nối WP REST API (HTTP {$code})." );
+			}
+
+			$body           = json_decode( (string) wp_remote_retrieve_body( $resp ), true );
+			$bridge_version = (string) ( $body['version'] ?? '1.0.0' );
+			foreach ( is_array( $body['items'] ?? null ) ? $body['items'] : array() as $item ) {
+				$kw     = trim( explode( ',', (string) ( $item['focus_keyword'] ?? '' ) )[0] ?? '' );
+				$i_path = self::normalize_path( (string) ( $item['path'] ?? $item['url'] ?? '/' ) );
+				if ( '' !== $kw ) {
+					$kw_by_path[ $i_path ] = $kw;
+				}
+			}
+		}
+
+		$links   = SWA_DB::get_site_links( $site_id );
+		$updated = 0;
+		foreach ( $links as $lk ) {
+			$lk_path = self::normalize_path( (string) $lk->url );
+			if ( isset( $kw_by_path[ $lk_path ] ) ) {
+				if ( SWA_DB::update_link_keyword_mapping( (int) $lk->id, $kw_by_path[ $lk_path ], '' ) ) {
+					++$updated;
+				}
+			}
+		}
+
+		if ( $run_actions && $updated > 0 ) {
+			self::auto_generate_actions( $site_id, 28 );
+		}
+
+		return array(
+			'total_fetched'  => count( $kw_by_path ),
+			'updated'        => $updated,
+			'bridge_version' => $bridge_version,
+		);
+	}
+
+	/**
+	 * Infer page search intent from URL path and label.
+	 */
+	private static function infer_page_intent( string $path, string $label = '' ): string {
+		$hay = mb_strtolower( $path . ' ' . $label );
+		if ( '/' === $path ) {
+			return 'transactional';
+		}
+		if ( preg_match( '/(guide|how-to|tips|blog|what-to|when-to|review|kinh-nghiem|huong-dan|cam-nang)/i', $hay ) ) {
+			return 'informational';
+		}
+		if ( preg_match( '/(best|top|compare|vs|so-sanh)/i', $hay ) ) {
+			return 'commercial';
+		}
+		return 'transactional';
+	}
+
+	/**
+	 * Evaluate all completed ('done') Action Plan tasks against fresh GSC/GA4 metrics
+	 * (keeping strict Query vs URL scope separation) and persist report snapshot.
+	 */
+	public static function evaluate_fixed_tasks_report( int $site_id, int $days = 28 ): array {
+		if ( $site_id <= 0 ) {
+			return array();
+		}
+
+		$all_actions = SWA_DB::get_actions( $site_id );
+		$done_tasks  = array_values( array_filter( $all_actions, static fn( $a ) => 'done' === ( $a['status'] ?? '' ) ) );
+
+		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$start_date = gmdate( 'Y-m-d', strtotime( "-{$days} days" ) );
+		$prev_end   = gmdate( 'Y-m-d', strtotime( $start_date . ' -1 day' ) );
+		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -' . ( $days - 1 ) . ' days' ) );
+
+		$links      = SWA_DB::get_links_performance( $site_id, $start_date, $end_date, $prev_start, $prev_end );
+		$lp_by_path = array();
+		foreach ( $links as $lk ) {
+			$lp_by_path[ self::normalize_path( (string) ( $lk['url'] ?? $lk['path'] ?? '/' ) ) ] = $lk;
+		}
+
+		$raw_queries  = SWA_DB::get_site_queries( $site_id, $days );
+		$q_by_pair    = array();
+		foreach ( $raw_queries as $qr ) {
+			$qp = self::normalize_path( (string) ( $qr['page_url'] ?? '/' ) );
+			$qk = mb_strtolower( trim( (string) ( $qr['query'] ?? '' ) ) ) . '|' . $qp;
+			if ( ! isset( $q_by_pair[ $qk ] ) ) {
+				$q_by_pair[ $qk ] = $qr;
+			}
+		}
+
+		$items      = array();
+		$improved   = 0;
+		$monitoring = 0;
+		$declined   = 0;
+
+		foreach ( $done_tasks as $tk ) {
+			$base = json_decode( (string) ( $tk['baseline_json'] ?? '' ), true );
+			if ( ! is_array( $base ) ) {
+				$base = array();
+			}
+
+			$target_url   = (string) ( $tk['target_url'] ?? '' );
+			$target_query = trim( (string) ( $tk['target_query'] ?? '' ) );
+			$norm_p       = '' !== $target_url ? self::normalize_path( $target_url ) : '';
+			$lp           = '' !== $norm_p ? ( $lp_by_path[ $norm_p ] ?? null ) : null;
+			$is_q_task    = '' !== $target_query && false === mb_strpos( (string) $tk['title'], '[Internal Link]' );
+
+			$completed_ts = ! empty( $tk['completed_at'] ) ? strtotime( (string) $tk['completed_at'] ) : strtotime( (string) ( $tk['updated_at'] ?? 'now' ) );
+			$days_since   = max( 0, (int) floor( ( time() - $completed_ts ) / DAY_IN_SECONDS ) );
+
+			$verdict     = 'monitoring';
+			$summary_str = 'Đang theo dõi dữ liệu sau fix';
+
+			if ( $is_q_task ) {
+				$qk      = mb_strtolower( $target_query ) . '|' . $norm_p;
+				$qrow    = $q_by_pair[ $qk ] ?? null;
+				$b_pos   = (float) ( $base['query_position'] ?? $base['position'] ?? 0 );
+				$b_clk   = (int) ( $base['query_clicks'] ?? $base['clicks'] ?? 0 );
+				$a_pos   = $qrow ? round( (float) $qrow['curr_position'], 1 ) : null;
+				$a_clk   = $qrow ? (int) $qrow['curr_clicks'] : null;
+
+				$pos_txt = ( null !== $a_pos && $a_pos > 0 ) ? "{$b_pos} → {$a_pos}" : "{$b_pos} → Chưa có";
+				$clk_txt = ( null !== $a_clk ) ? "{$b_clk} → {$a_clk}" : "{$b_clk} → Chưa có";
+				$summary_str = "Query Pos: {$pos_txt} | Query Clicks: {$clk_txt}";
+
+				$pos_better = ( null !== $a_pos && $a_pos > 0 && ( 0.0 === $b_pos || $a_pos <= $b_pos - 1.0 ) );
+				$clk_better = ( null !== $a_clk && $a_clk > $b_clk );
+				$pos_worse  = ( null !== $a_pos && $b_pos > 0 && $a_pos > $b_pos + 1.5 );
+
+				if ( $pos_better || $clk_better ) {
+					$verdict = 'improved';
+				} elseif ( $pos_worse || ( $days_since >= 14 && ! $pos_better && ! $clk_better ) ) {
+					$verdict = 'declined';
+				}
+			} elseif ( $lp ) {
+				$b_clk = (int) ( $base['url_clicks'] ?? $base['clicks'] ?? 0 );
+				$b_ses = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
+				$b_pos = (float) ( $base['url_position'] ?? $base['position'] ?? 0 );
+
+				$a_clk = (int) $lp['curr_clicks'];
+				$a_ses = (int) $lp['curr_sessions'];
+				$a_pos = round( (float) $lp['curr_position'], 1 );
+
+				$summary_str = "URL Clicks: {$b_clk} → {$a_clk} | Org. Sessions: {$b_ses} → {$a_ses}";
+				if ( $a_clk > $b_clk || $a_ses > $b_ses || ( $b_pos > 0 && $a_pos > 0 && $a_pos <= $b_pos - 1.0 ) ) {
+					$verdict = 'improved';
+				} elseif ( ( $a_clk < $b_clk && $a_ses < $b_ses ) || ( $days_since >= 14 && $a_clk <= $b_clk && $a_ses <= $b_ses ) ) {
+					$verdict = 'declined';
+				}
+			}
+
+			if ( 'improved' === $verdict ) {
+				++$improved;
+			} elseif ( 'declined' === $verdict ) {
+				++$declined;
+			} else {
+				++$monitoring;
+			}
+
+			$items[] = array(
+				'id'           => (int) $tk['id'],
+				'priority'     => $tk['priority'],
+				'title'        => $tk['title'],
+				'target_url'   => $target_url,
+				'target_query' => $target_query,
+				'completed_at' => $tk['completed_at'] ?: $tk['updated_at'],
+				'days_since'   => $days_since,
+				'verdict'      => $verdict,
+				'summary'      => $summary_str,
+			);
+		}
+
+		$report = array(
+			'evaluated_at' => current_time( 'mysql' ),
+			'total'        => count( $items ),
+			'improved'     => $improved,
+			'monitoring'   => $monitoring,
+			'declined'     => $declined,
+			'items'        => $items,
+		);
+
+		update_post_meta( $site_id, '_swa_post_fix_report', wp_slash( wp_json_encode( $report, JSON_UNESCAPED_UNICODE ) ) );
+
+		return $report;
+	}
+
+	/**
+	 * Verify Root Cause for an Action Plan task by crawling the URL's live HTML & Technical state,
+	 * checking Focus Keyword, Search Intent, Keyword Mapping, Impressions/CTR, and optionally calling Gemini.
+	 * Never presents unverified SEO hypotheses as verified root causes.
+	 */
+	private static function verify_root_cause_with_crawl(
+		int $site_id,
+		array $task,
+		array $links_by_path,
+		array $queries_by_path,
+		array $query_pages,
+		array &$crawl_cache,
+		int &$gemini_calls
+	): string {
+		$url        = (string) ( $task['target_url'] ?? '' );
+		$norm_p     = self::normalize_path( $url );
+		$lp         = $links_by_path[ $norm_p ] ?? array();
+		$focus_kw   = trim( (string) ( $lp['primary_keyword'] ?? '' ) );
+		$target_q   = trim( (string) ( $task['target_query'] ?? '' ) );
+
+		// 1. Live HTML & Technical Crawl (cached per URL in this run).
+		if ( ! isset( $crawl_cache[ $norm_p ] ) ) {
+			$crawl_cache[ $norm_p ] = self::crawl_url_diagnostics( $url, $focus_kw );
+		}
+		$crawl = $crawl_cache[ $norm_p ];
+
+		// 2. Gather GSC + GA4 + Keyword Mapping evidence.
+		$impr     = (int) ( $lp['curr_impressions'] ?? 0 );
+		$clicks   = (int) ( $lp['curr_clicks'] ?? 0 );
+		$ctr      = $impr > 0 ? round( ( $clicks / $impr ) * 100, 2 ) : 0.0;
+		$pos      = round( (float) ( $lp['curr_position'] ?? 0 ), 1 );
+		$sessions = (int) ( $lp['curr_sessions'] ?? 0 );
+		$key_ev   = (int) ( $lp['curr_key_events'] ?? 0 );
+		$km       = '' !== $target_q ? self::evaluate_keyword_mapping( $target_q, $url, $links_by_path ) : null;
+
+		$cache_key = 'swa_rc_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw );
+		$cached_rc = get_transient( $cache_key );
+		if ( is_string( $cached_rc ) && '' !== $cached_rc ) {
+			return $cached_rc;
+		}
+
+		// 3. Call Gemini AI (capped at 8 live calls per Sync Now) to synthesize 4-part verified Root Cause.
+		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		if ( '' !== $gemini_key && $gemini_calls < 8 ) {
+			++$gemini_calls;
+			$prompt = "You are a strict, evidence-based Technical & Content SEO Auditor.\n"
+				. "TASK: Analyze the issue below and return a 4-part diagnosis in VIETNAMESE.\n"
+				. "CRITICAL RULES:\n"
+				. "- NEVER present an unverified SEO hypothesis as a verified root cause.\n"
+				. "- Only label `root_cause` with `[Đã xác minh]` if the provided GSC, GA4, WordPress Focus Keyword, or HTML Crawl data DIRECTLY proves it (e.g., HTTP 404/5xx, noindex, canonical mismatch, Title > 62 chars, missing Meta Description, missing Focus KW in Title/H1, Keyword Mapping mismatch).\n"
+				. "- If the crawled technical & on-page signals look normal or data is insufficient (e.g., SERP competitor strength or backlinks not crawled), you MUST label `root_cause` as `Chưa xác định nguyên nhân (Giả thuyết: ...)` and state what to check next.\n\n"
+				. 'Issue Title: ' . ( $task['title'] ?? '' ) . "\n"
+				. "URL: {$url}\n"
+				. 'Focus Keyword (WP-Admin): ' . ( '' !== $focus_kw ? $focus_kw : 'Chưa có trong WP-Admin' ) . "\n"
+				. 'Target Query (GSC): ' . ( '' !== $target_q ? $target_q : 'N/A' ) . "\n"
+				. 'Keyword Mapping Check: ' . ( $km ? ( $km['aligned'] ? 'Khớp (' . $km['reason'] . ')' : 'LỆCH (' . $km['reason'] . ')' ) : 'N/A' ) . "\n"
+				. "GSC URL Metrics (28d): Impressions={$impr}, Clicks={$clicks}, CTR={$ctr}%, AvgPos={$pos}\n"
+				. "GA4 URL Metrics (28d): OrgSessions={$sessions}, KeyEvents={$key_ev}\n"
+				. 'Live HTML & Technical Crawl: ' . wp_json_encode( $crawl, JSON_UNESCAPED_UNICODE ) . "\n\n"
+				. "Return ONLY valid JSON with these 4 exact keys (in Vietnamese, concise 1-2 sentences each):\n"
+				. "{\n"
+				. "  \"finding\": \"Phát hiện vấn đề gì?\",\n"
+				. "  \"evidence\": \"Số liệu cụ thể từ GSC/GA4/WP-Admin/HTML Crawl chứng minh\",\n"
+				. "  \"root_cause\": \"[Đã xác minh] ... OR Chưa xác định nguyên nhân (Giả thuyết: ...)\",\n"
+				. "  \"next_step\": \"Bước kiểm tra hoặc xử lý tiếp theo\"\n"
+				. '}';
+
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
+			$api_resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 15,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode(
+						array(
+							'contents'         => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
+							'generationConfig' => array( 'responseMimeType' => 'application/json' ),
+						)
+					),
+				)
+			);
+			if ( ! is_wp_error( $api_resp ) && 200 === (int) wp_remote_retrieve_response_code( $api_resp ) ) {
+				$body    = json_decode( wp_remote_retrieve_body( $api_resp ), true );
+				$raw_txt = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
+				$parsed  = json_decode( $raw_txt, true );
+				if ( is_array( $parsed ) && ! empty( $parsed['finding'] ) && ! empty( $parsed['root_cause'] ) ) {
+					$formatted = "Finding: {$parsed['finding']}\n"
+						. "Evidence: {$parsed['evidence']}\n"
+						. "Root Cause: {$parsed['root_cause']}\n"
+						. "Next Step: " . ( $parsed['next_step'] ?? 'Theo dõi lại sau 14 ngày.' );
+					set_transient( $cache_key, $formatted, 6 * HOUR_IN_SECONDS );
+					return $formatted;
+				}
+			}
+		}
+
+		// 4. Deterministic 4-part fallback using verified crawl + GSC/GA4/WP-Admin evidence.
+		$verified_causes = array();
+		if ( $crawl['http_status'] >= 400 || 0 === $crawl['http_status'] ) {
+			$verified_causes[] = "HTTP Status lỗi ({$crawl['http_status']})";
+		}
+		if ( ! empty( $crawl['noindex'] ) ) {
+			$verified_causes[] = 'Trang đang gắn thẻ NOINDEX';
+		}
+		if ( false === $crawl['canonical_ok'] ) {
+			$verified_causes[] = 'Thiếu hoặc lệch thẻ Canonical';
+		}
+		if ( $km && ! $km['aligned'] ) {
+			$verified_causes[] = $km['reason'];
+		}
+		if ( $crawl['title_len'] > 62 || 0 === $crawl['title_len'] ) {
+			$verified_causes[] = "Title chưa tối ưu ({$crawl['title_len']} ký tự)";
+		}
+		if ( 0 === $crawl['meta_len'] ) {
+			$verified_causes[] = 'Thiếu Meta Description';
+		}
+		if ( '' !== $focus_kw && false === $crawl['kw_in_title'] && false === $crawl['kw_in_h1'] ) {
+			$verified_causes[] = "Focus Keyword '{$focus_kw}' chưa xuất hiện trong Title và H1";
+		}
+		if ( ! empty( $crawl['is_outdated_year'] ) ) {
+			$old_yrs           = implode( ', ', (array) ( $crawl['outdated_years'] ?? array() ) );
+			$verified_causes[] = "Title/Meta/Heading còn chứa năm cũ ({$old_yrs}) trong khi năm hiện tại là " . gmdate( 'Y' );
+		}
+		if ( ! empty( $crawl['missing_faq'] ) ) {
+			$verified_causes[] = ( empty( $crawl['has_faq_section'] ) && empty( $crawl['has_faq_schema'] ) )
+				? 'Trang chưa có mục FAQ (H2/H3) và chưa có FAQPage Schema'
+				: ( empty( $crawl['has_faq_schema'] ) ? 'Thiếu FAQPage Schema JSON-LD' : 'Thiếu mục FAQ hiển thị (H2/H3) trên trang' );
+		}
+
+		$finding = (string) ( $task['title'] ?? 'Vấn đề hiệu suất SEO' );
+		$faq_ev  = empty( $crawl['missing_faq'] ) ? 'FAQ OK' : 'Thiếu FAQ/Schema';
+		$yr_ev   = ! empty( $crawl['is_outdated_year'] ) ? ', Năm cũ: ' . implode( ',', (array) ( $crawl['outdated_years'] ?? array() ) ) : '';
+		$ev_str  = "GSC: {$impr} impr, {$clicks} clicks (CTR {$ctr}%, Pos {$pos}) | GA4: {$sessions} sess, {$key_ev} conv | Crawl: HTTP {$crawl['http_status']}, Title {$crawl['title_len']} ký tự, Meta {$crawl['meta_len']} ký tự, {$crawl['word_count']} từ, {$faq_ev}{$yr_ev}.";
+		if ( ! empty( $verified_causes ) ) {
+			$rc_str   = '[Đã xác minh] ' . implode( '; ', $verified_causes ) . '.';
+			$next_str = 'Khắc phục các điểm đã xác minh ở trên rồi bấm Sync Now để kiểm chứng lại.';
+		} else {
+			$hyp      = (string) ( $task['cause'] ?? 'Có thể do cạnh tranh SERP hoặc thiếu backlink/internal link.' );
+			$rc_str   = "Chưa xác định nguyên nhân (Giả thuyết: {$hyp})";
+			$next_str = 'Kiểm tra trực tiếp SERP Top 3 đối thủ, lịch sử chỉnh sửa bài viết và GSC URL Inspection.';
+		}
+
+		$formatted = "Finding: {$finding}\nEvidence: {$ev_str}\nRoot Cause: {$rc_str}\nNext Step: {$next_str}";
+		set_transient( $cache_key, $formatted, 2 * HOUR_IN_SECONDS );
+		return $formatted;
+	}
+
+	/**
+	 * Lightweight live HTML + Technical crawl for root cause verification.
+	 */
+	private static function crawl_url_diagnostics( string $url, string $focus_kw = '' ): array {
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 6,
+				'redirection' => 2,
+				'sslverify'   => false,
+				'headers'     => array( 'User-Agent' => 'Mozilla/5.0 (compatible; SWA-RootCause/1.0)' ),
+			)
+		);
+
+		if ( is_wp_error( $resp ) ) {
+			return array(
+				'http_status'      => 0,
+				'noindex'          => false,
+				'canonical_ok'     => false,
+				'title_len'        => 0,
+				'meta_len'         => 0,
+				'h1_count'         => 0,
+				'h2_count'         => 0,
+				'word_count'       => 0,
+				'kw_in_title'      => false,
+				'kw_in_h1'         => false,
+				'outdated_years'   => array(),
+				'is_outdated_year' => false,
+				'has_faq_schema'   => false,
+				'has_faq_section'  => false,
+				'missing_faq'      => false,
+			);
+		}
+
+		$status   = (int) wp_remote_retrieve_response_code( $resp );
+		$x_robots = strtolower( (string) wp_remote_retrieve_header( $resp, 'x-robots-tag' ) );
+		$html     = (string) wp_remote_retrieve_body( $resp );
+
+		$title = '';
+		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
+			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
+		}
+		$meta_desc = '';
+		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm ) ) {
+			$meta_desc = trim( html_entity_decode( $mm[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		$meta_robots = '';
+		if ( preg_match( '/<meta[^>]+name=["\']robots["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $rm ) ) {
+			$meta_robots = strtolower( trim( $rm[1] ) );
+		}
+		$noindex = ( false !== strpos( $meta_robots, 'noindex' ) || false !== strpos( $x_robots, 'noindex' ) );
+
+		$canonical_ok = false;
+		if ( preg_match( '/<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']/is', $html, $cm ) ) {
+			$canonical_ok = 0 === strcasecmp( untrailingslashit( strtok( $url, '?' ) ), untrailingslashit( strtok( trim( $cm[1] ), '?' ) ) );
+		}
+
+		preg_match_all( '/<h1[^>]*>(.*?)<\/h1>/is', $html, $h1m );
+		preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/is', $html, $h2m );
+		$h1_txt = ! empty( $h1m[1] ) ? wp_strip_all_tags( implode( ' ', $h1m[1] ) ) : '';
+
+		// Strip header, footer, nav, aside, scripts/styles to inspect main content for stale years & FAQs.
+		$main_html = preg_replace( '/<(header|footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+		$main_html = is_string( $main_html ) ? $main_html : $html;
+		preg_match_all( '/<h[23][^>]*>(.*?)<\/h[23]>/is', $main_html, $h23m );
+		$h23_txt = ! empty( $h23m[1] ) ? wp_strip_all_tags( implode( ' ', $h23m[1] ) ) : '';
+
+		$curr_year         = (int) gmdate( 'Y' );
+		$stale_years_list  = array( $curr_year - 3, $curr_year - 2, $curr_year - 1 );
+		$head_and_headings = $title . ' ' . $meta_desc . ' ' . $h1_txt . ' ' . $h23_txt;
+		$has_curr_year     = (bool) preg_match( '/\b' . $curr_year . '\b/', $head_and_headings );
+		$outdated_years    = array();
+		if ( preg_match_all( '/\b(' . implode( '|', $stale_years_list ) . ')\b/', $head_and_headings, $ym ) ) {
+			$outdated_years = array_values( array_unique( $ym[1] ) );
+		}
+		$is_outdated_year = ( ! empty( $outdated_years ) && ! $has_curr_year );
+
+		$has_faq_schema  = ( false !== stripos( $html, 'FAQPage' ) );
+		$has_faq_section = (bool) preg_match( '/<h[23][^>]*>[^<]*(?:\?|faq|câu hỏi thường gặp|hỏi\s*[&và\-]*\s*đáp)[^<]*<\/h[23]>/iu', $main_html )
+			|| (bool) preg_match( '/class=["\'][^"\']*(?:faq|accordion|rank-math-faq|yoast-faq)[^"\']*["\']/i', $main_html );
+		$missing_faq     = ( ! $has_faq_schema || ! $has_faq_section );
+
+		$clean_html = preg_replace( '/<(script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+		$plain_text = trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) $clean_html ) ) );
+		$word_count = '' === $plain_text ? 0 : count( preg_split( '/\s+/', $plain_text ) );
+
+		$kw_low      = mb_strtolower( trim( explode( ',', $focus_kw )[0] ?? '' ) );
+		$kw_in_title = '' !== $kw_low && false !== mb_strpos( mb_strtolower( $title ), $kw_low );
+		$kw_in_h1    = '' !== $kw_low && false !== mb_strpos( mb_strtolower( $h1_txt ), $kw_low );
+
+		return array(
+			'http_status'      => $status,
+			'noindex'          => $noindex,
+			'canonical_ok'     => $canonical_ok,
+			'title_len'        => mb_strlen( $title ),
+			'meta_len'         => mb_strlen( $meta_desc ),
+			'h1_count'         => count( $h1m[1] ?? array() ),
+			'h2_count'         => count( $h2m[1] ?? array() ),
+			'word_count'       => $word_count,
+			'kw_in_title'      => $kw_in_title,
+			'kw_in_h1'         => $kw_in_h1,
+			'outdated_years'   => $outdated_years,
+			'is_outdated_year' => $is_outdated_year,
+			'has_faq_schema'   => $has_faq_schema,
+			'has_faq_section'  => $has_faq_section,
+			'missing_faq'      => $missing_faq,
+		);
 	}
 }

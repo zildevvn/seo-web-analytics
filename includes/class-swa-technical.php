@@ -17,7 +17,7 @@ class SWA_Technical {
 	/**
 	 * Run Technical SEO audit for a site_id and cache in post meta.
 	 */
-	public static function audit_site( int $site_id, int $url_limit = 10 ): array {
+	public static function audit_site( int $site_id, int $url_limit = 15 ): array {
 		$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
 		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
 
@@ -51,12 +51,15 @@ class SWA_Technical {
 			$url_checks[] = self::check_url_technical( (string) $link->url, (string) $link->path, $inspect );
 		}
 
+		$audit_report = self::build_weighted_audit_report( $robots, $sitemap, $url_checks );
+
 		$result = array(
-			'audited_at' => current_time( 'mysql' ),
-			'robots'     => $robots,
-			'sitemap'    => $sitemap,
-			'cwv'        => $cwv,
-			'urls'       => $url_checks,
+			'audited_at'   => current_time( 'mysql' ),
+			'robots'       => $robots,
+			'sitemap'      => $sitemap,
+			'cwv'          => $cwv,
+			'urls'         => $url_checks,
+			'audit_report' => $audit_report,
 		);
 
 		update_post_meta( $site_id, '_swa_technical_audit', wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
@@ -292,8 +295,9 @@ class SWA_Technical {
 		$hops        = 0;
 		$chain       = array();
 		$current_url = $url;
-		$final_html  = '';
-		$final_code  = 0;
+		$final_html    = '';
+		$final_code    = 0;
+		$final_headers = array();
 
 		for ( $i = 0; $i < 5; $i++ ) {
 			$resp = wp_remote_get(
@@ -323,7 +327,9 @@ class SWA_Technical {
 				$current_url = 0 === strpos( $loc, '/' ) ? rtrim( (string) wp_parse_url( $current_url, PHP_URL_SCHEME ) . '://' . wp_parse_url( $current_url, PHP_URL_HOST ), '/' ) . $loc : $loc;
 				continue;
 			}
-			$final_html = (string) wp_remote_retrieve_body( $resp );
+			$final_html    = (string) wp_remote_retrieve_body( $resp );
+			$raw_hdrs      = wp_remote_retrieve_headers( $resp );
+			$final_headers = is_object( $raw_hdrs ) && method_exists( $raw_hdrs, 'getAll' ) ? $raw_hdrs->getAll() : ( is_array( $raw_hdrs ) ? $raw_hdrs : array() );
 			break;
 		}
 
@@ -381,6 +387,8 @@ class SWA_Technical {
 			$fixes[]  = 'Sau khi đảm bảo không bị noindex/chặn robots.txt, vào Google Search Console → URL Inspection → bấm Request Indexing.';
 		}
 
+		$rule_results = self::evaluate_url_seomator_rules( $current_url, $path, $final_code, $hops, $final_headers, $final_html, $canonical, $meta_robots, $schemas );
+
 		return array(
 			'url'          => $url,
 			'path'         => $path,
@@ -393,6 +401,267 @@ class SWA_Technical {
 			'gsc_verdict'  => $gsc_inspect['verdict'] ?? '',
 			'issues'       => $issues,
 			'fixes'        => array_values( array_unique( $fixes ) ),
+			'rule_results' => $rule_results,
+		);
+	}
+
+	/**
+	 * Evaluate SEOmator-inspired PHP-only rules on a single URL's headers & HTML.
+	 */
+	private static function evaluate_url_seomator_rules(
+		string $url,
+		string $path,
+		int $status,
+		int $hops,
+		array $headers,
+		string $html,
+		string $canonical,
+		string $meta_robots,
+		array $schemas
+	): array {
+		$hdr = array();
+		foreach ( $headers as $hk => $hv ) {
+			$hdr[ strtolower( (string) $hk ) ] = is_array( $hv ) ? implode( ', ', $hv ) : (string) $hv;
+		}
+		$is_https = 0 === stripos( $url, 'https://' );
+		$x_robots = strtolower( $hdr['x-robots-tag'] ?? '' );
+		$rules    = array();
+
+		// 1. Core & Crawlability.
+		preg_match_all( '/<link[^>]+rel=["\']canonical["\'][^>]*>/is', $html, $cm_all );
+		$canon_cnt = count( $cm_all[0] ?? array() );
+		if ( '' === $canonical ) {
+			$rules['core-canonical-missing'] = 'fail';
+		} elseif ( $canon_cnt > 1 ) {
+			$rules['core-canonical-multiple'] = 'fail';
+		} elseif ( SWA_Sync::normalize_path( $canonical ) !== SWA_Sync::normalize_path( $url ) ) {
+			$rules['core-canonical-mismatch'] = 'warn';
+		} else {
+			$rules['core-canonical-missing']  = 'pass';
+			$rules['core-canonical-multiple'] = 'pass';
+			$rules['core-canonical-mismatch'] = 'pass';
+		}
+
+		$has_noindex = false !== strpos( $meta_robots, 'noindex' ) || false !== strpos( $x_robots, 'noindex' );
+		$rules['core-noindex-conflict'] = ( $has_noindex && '' !== $canonical ) ? 'warn' : 'pass';
+
+		preg_match_all( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm_all );
+		$title_cnt = count( $tm_all[1] ?? array() );
+		$rules['core-title-hygiene'] = ( 1 === $title_cnt && '' !== trim( wp_strip_all_tags( $tm_all[1][0] ?? '' ) ) ) ? 'pass' : 'fail';
+
+		preg_match_all( '/<meta[^>]+name=["\']description["\'][^>]*>/is', $html, $dm_all );
+		$rules['core-meta-desc-hygiene'] = ( 1 === count( $dm_all[0] ?? array() ) ) ? 'pass' : 'warn';
+
+		$rules['core-viewport-missing'] = preg_match( '/<meta[^>]+name=["\']viewport["\']/is', $html ) ? 'pass' : 'fail';
+		$rules['core-lang-missing']     = preg_match( '/<html[^>]+lang=["\'][^"\']+["\']/is', $html ) ? 'pass' : 'warn';
+
+		// 2. Links & Redirects.
+		$unsafe_blank = 0;
+		$bad_links    = 0;
+		if ( preg_match_all( '/<a\b([^>]*)>/is', $html, $am ) ) {
+			foreach ( $am[1] as $attrs ) {
+				if ( preg_match( '/target=["\']_blank["\']/is', $attrs ) ) {
+					if ( ! preg_match( '/rel=["\'][^"\']*(noopener|noreferrer)[^"\']*["\']/is', $attrs ) ) {
+						++$unsafe_blank;
+					}
+				}
+				if ( preg_match( '/href=["\']([^"\']*)["\']/is', $attrs, $hm ) ) {
+					$hv = trim( $hm[1] );
+					if ( '' === $hv || '#' === $hv || 0 === stripos( $hv, 'javascript:' ) || false !== stripos( $hv, 'localhost' ) || false !== strpos( $hv, '127.0.0.1' ) ) {
+						++$bad_links;
+					}
+				}
+			}
+		}
+		$rules['links-unsafe-blank']    = $unsafe_blank > 0 ? 'warn' : 'pass';
+		$rules['links-broken-syntax']   = $bad_links > 0 ? 'warn' : 'pass';
+		$rules['redirect-chain']        = $hops >= 2 ? 'fail' : 'pass';
+		$rules['redirect-meta-refresh'] = preg_match( '/<meta[^>]+http-equiv=["\']refresh["\']/is', $html ) ? 'fail' : 'pass';
+
+		// 3. Structured Data & Social.
+		$norm_schemas = array_map( 'strtolower', $schemas );
+		$has_org      = false;
+		$has_bc       = false;
+		foreach ( $norm_schemas as $sc ) {
+			if ( false !== strpos( $sc, 'organization' ) || false !== strpos( $sc, 'localbusiness' ) || false !== strpos( $sc, 'travelagency' ) ) {
+				$has_org = true;
+			}
+			if ( false !== strpos( $sc, 'breadcrumblist' ) ) {
+				$has_bc = true;
+			}
+		}
+		$rules['schema-org-missing']        = $has_org ? 'pass' : 'warn';
+		$rules['schema-breadcrumb-missing'] = ( '/' === $path || $has_bc ) ? 'pass' : 'warn';
+		$has_og                             = preg_match( '/<meta[^>]+property=["\']og:title["\']/is', $html ) && preg_match( '/<meta[^>]+property=["\']og:image["\']/is', $html );
+		$rules['social-og-missing']         = $has_og ? 'pass' : 'warn';
+
+		// 4. Images & Content / E-E-A-T.
+		$img_no_alt    = 0;
+		$img_no_dim    = 0;
+		$img_no_srcset = 0;
+		if ( preg_match_all( '/<img\b([^>]*)>/is', $html, $im ) ) {
+			foreach ( $im[1] as $iattrs ) {
+				if ( ! preg_match( '/\balt=["\'][^"\']*["\']/is', $iattrs ) ) {
+					++$img_no_alt;
+				}
+				if ( ! preg_match( '/\bwidth=/is', $iattrs ) || ! preg_match( '/\bheight=/is', $iattrs ) ) {
+					++$img_no_dim;
+				}
+				if ( ! preg_match( '/\bsrcset=/is', $iattrs ) ) {
+					++$img_no_srcset;
+				}
+			}
+		}
+		$rules['images-alt-missing']        = $img_no_alt > 0 ? 'fail' : 'pass';
+		$rules['images-dimensions-missing'] = $img_no_dim > 2 ? 'warn' : 'pass';
+		$rules['images-srcset-missing']     = $img_no_srcset > 3 ? 'warn' : 'pass';
+		$has_trust                          = (bool) preg_match( '/(privacy-policy|chinh-sach|about|lien-he|contact|author|updated)/i', $html );
+		$rules['eeat-trust-signals']        = $has_trust ? 'pass' : 'warn';
+
+		// 5. Security & Headers.
+		$rules['security-hsts-missing']    = ( ! $is_https || ! empty( $hdr['strict-transport-security'] ) ) ? 'pass' : 'warn';
+		$rules['security-headers-missing'] = ( ! empty( $hdr['x-content-type-options'] ) || ! empty( $hdr['x-frame-options'] ) ) ? 'pass' : 'warn';
+		$rules['security-x-powered-by']    = empty( $hdr['x-powered-by'] ) ? 'pass' : 'warn';
+		$has_mixed                         = $is_https && (bool) preg_match( '/<(img|script|iframe|link)[^>]+(src|href)=["\']http:\/\//is', $html );
+		$rules['security-mixed-content']   = $has_mixed ? 'fail' : 'pass';
+
+		// 6. AI / GEO & URL / HTML Hygiene.
+		$rules['geo-semantic-html']    = preg_match( '/<(main|article)\b/is', $html ) ? 'pass' : 'warn';
+		$bad_url                       = (bool) preg_match( '/[A-Z_]/', $path ) || strlen( $url ) > 115;
+		$rules['url-hygiene']          = $bad_url ? 'warn' : 'pass';
+		$has_doc                       = (bool) preg_match( '/<!doctype\s+html/i', $html ) && (bool) preg_match( '/<meta[^>]+charset=/i', $html );
+		$rules['html-doctype-charset'] = $has_doc ? 'pass' : 'warn';
+		$rules['html-lorem-ipsum']     = ( false !== stripos( $html, 'lorem ipsum' ) ) ? 'fail' : 'pass';
+
+		return $rules;
+	}
+
+	/**
+	 * Aggregate SEOmator-style weighted categories, overall score (0-100), grade (A-F), and rule findings.
+	 */
+	private static function build_weighted_audit_report( array $robots, array $sitemap, array $url_checks ): array {
+		$defs = array(
+			'core-canonical-missing'    => array( 'cat' => 'core', 'title' => 'Thiếu thẻ Canonical', 'fix' => 'Bật Canonical tự tham chiếu trong Rank Math SEO.' ),
+			'core-canonical-multiple'   => array( 'cat' => 'core', 'title' => 'Trùng nhiều thẻ Canonical trên 1 trang', 'fix' => 'Kiểm tra xung đột theme/plugin sinh trùng <link rel="canonical">.' ),
+			'core-canonical-mismatch'   => array( 'cat' => 'core', 'title' => 'Canonical trỏ sang URL khác', 'fix' => 'Kiểm tra lại mục Advanced → Canonical URL trong Rank Math.' ),
+			'core-noindex-conflict'     => array( 'cat' => 'core', 'title' => 'Xung đột Noindex + Canonical', 'fix' => 'Không đặt Canonical khi trang đang gắn noindex (trừ trang phân trang).' ),
+			'core-title-hygiene'        => array( 'cat' => 'core', 'title' => 'Thiếu hoặc trùng thẻ <title>', 'fix' => 'Đảm bảo mỗi trang có duy nhất 1 thẻ <title> hợp lệ.' ),
+			'core-meta-desc-hygiene'    => array( 'cat' => 'core', 'title' => 'Thiếu hoặc trùng thẻ Meta Description', 'fix' => 'Kiểm tra lại Meta Description trong Rank Math SEO.' ),
+			'core-viewport-missing'     => array( 'cat' => 'core', 'title' => 'Thiếu thẻ <meta name="viewport">', 'fix' => 'Thêm <meta name="viewport" content="width=device-width, initial-scale=1"> vào header.php.' ),
+			'core-lang-missing'         => array( 'cat' => 'core', 'title' => 'Thiếu thuộc tính lang trên thẻ <html>', 'fix' => 'Dùng language_attributes() của WordPress trên thẻ <html>.' ),
+			'crawl-robots-disallow'     => array( 'cat' => 'core', 'title' => 'Lỗi robots.txt / Disallow: /', 'fix' => 'Kiểm tra Rank Math → General Settings → Edit robots.txt.' ),
+			'crawl-sitemap-missing'     => array( 'cat' => 'core', 'title' => 'Lỗi Sitemap hoặc thiếu khai báo trong robots.txt', 'fix' => 'Thêm Sitemap: https://domain/sitemap_index.xml vào robots.txt.' ),
+			'links-unsafe-blank'        => array( 'cat' => 'links', 'title' => 'Link target="_blank" thiếu rel="noopener noreferrer"', 'fix' => 'Bổ sung rel="noopener noreferrer" cho các link mở tab mới.' ),
+			'links-broken-syntax'       => array( 'cat' => 'links', 'title' => 'Link rỗng (# / javascript:) hoặc trỏ localhost', 'fix' => 'Thay link rỗng/localhost bằng URL hợp lệ hoặc <button>.' ),
+			'redirect-chain'            => array( 'cat' => 'links', 'title' => 'Chuỗi chuyển hướng >= 2 hops (Redirect Chain)', 'fix' => 'Trỏ thẳng từ URL nguồn sang URL đích cuối chỉ qua 1 bước 301.' ),
+			'redirect-meta-refresh'     => array( 'cat' => 'links', 'title' => 'Dùng thẻ <meta http-equiv="refresh">', 'fix' => 'Thay meta refresh bằng 301 Redirect phía server.' ),
+			'schema-org-missing'        => array( 'cat' => 'schema', 'title' => 'Thiếu Schema Organization / LocalBusiness / TravelAgency', 'fix' => 'Bật Local SEO / Schema trong Rank Math để khai báo Entity doanh nghiệp.' ),
+			'schema-breadcrumb-missing' => array( 'cat' => 'schema', 'title' => 'Trang con thiếu BreadcrumbList Schema', 'fix' => 'Bật Breadcrumbs Schema trong Rank Math SEO.' ),
+			'social-og-missing'         => array( 'cat' => 'schema', 'title' => 'Thiếu thẻ Open Graph (og:title / og:image)', 'fix' => 'Cấu hình Social Meta trong Rank Math SEO.' ),
+			'images-alt-missing'        => array( 'cat' => 'images', 'title' => 'Ảnh thiếu thuộc tính alt', 'fix' => 'Bổ sung văn bản thay thế (alt) mô tả ảnh chứa ngữ cảnh tự nhiên.' ),
+			'images-dimensions-missing' => array( 'cat' => 'images', 'title' => 'Nhiều ảnh thiếu width / height (nguy cơ CLS)', 'fix' => 'Khai báo kích thước width/height cho thẻ <img>.' ),
+			'images-srcset-missing'     => array( 'cat' => 'images', 'title' => 'Nhiều ảnh thiếu srcset responsive', 'fix' => 'Dùng wp_get_attachment_image() để tự động sinh srcset.' ),
+			'eeat-trust-signals'        => array( 'cat' => 'images', 'title' => 'Thiếu tín hiệu E-E-A-T (About/Contact/Privacy/Author)', 'fix' => 'Đặt liên kết Giới thiệu, Liên hệ, Chính sách bảo mật rõ ràng ở Footer.' ),
+			'security-hsts-missing'     => array( 'cat' => 'security', 'title' => 'Thiếu header Strict-Transport-Security (HSTS)', 'fix' => 'Bật HSTS trên Cloudflare hoặc cấu hình Nginx/Apache.' ),
+			'security-headers-missing'  => array( 'cat' => 'security', 'title' => 'Thiếu header bảo mật (X-Content-Type-Options / X-Frame-Options)', 'fix' => 'Thêm header X-Content-Type-Options: nosniff và X-Frame-Options: SAMEORIGIN.' ),
+			'security-x-powered-by'     => array( 'cat' => 'security', 'title' => 'Lộ header X-Powered-By (phiên bản PHP/Server)', 'fix' => 'Tắt expose_php = Off trong php.ini hoặc gỡ header X-Powered-By.' ),
+			'security-mixed-content'    => array( 'cat' => 'security', 'title' => 'Phát hiện Mixed Content (http:// trên trang https://)', 'fix' => 'Chuyển toàn bộ tài nguyên ảnh/script/css sang https://.' ),
+			'geo-semantic-html'         => array( 'cat' => 'hygiene', 'title' => 'Thiếu thẻ Semantic HTML (<main> / <article>)', 'fix' => 'Bọc nội dung chính trong thẻ <main> và <article> để AI dễ trích xuất.' ),
+			'url-hygiene'               => array( 'cat' => 'hygiene', 'title' => 'URL chứa chữ hoa, dấu gạch dưới (_) hoặc quá dài (>115 ký tự)', 'fix' => 'Chuẩn hóa slug chữ thường, dùng dấu gạch ngang (-) và ngắn gọn.' ),
+			'html-doctype-charset'      => array( 'cat' => 'hygiene', 'title' => 'Thiếu <!DOCTYPE html> hoặc <meta charset>', 'fix' => 'Kiểm tra header.php đảm bảo chuẩn HTML5.' ),
+			'html-lorem-ipsum'          => array( 'cat' => 'hygiene', 'title' => 'Phát hiện chữ mẫu Lorem ipsum trên trang', 'fix' => 'Xóa bỏ nội dung mẫu trước khi xuất bản.' ),
+		);
+
+		$cats = array(
+			'core'     => array( 'name' => 'Core & Crawlability', 'weight' => 25, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+			'links'    => array( 'name' => 'Links & Redirects', 'weight' => 15, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+			'schema'   => array( 'name' => 'Structured Data & Social', 'weight' => 15, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+			'images'   => array( 'name' => 'Images & E-E-A-T', 'weight' => 15, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+			'security' => array( 'name' => 'Security & Headers', 'weight' => 15, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+			'hygiene'  => array( 'name' => 'AI/GEO & HTML Hygiene', 'weight' => 15, 'scores' => array(), 'pass' => 0, 'warn' => 0, 'fail' => 0 ),
+		);
+
+		$agg = array();
+		foreach ( $defs as $rid => $meta ) {
+			$agg[ $rid ] = array(
+				'id'     => $rid,
+				'cat'    => $meta['cat'],
+				'title'  => $meta['title'],
+				'fix'    => $meta['fix'],
+				'status' => 'pass',
+				'urls'   => array(),
+			);
+		}
+
+		// Site-level robots & sitemap rules.
+		if ( ! empty( $robots['issues'] ) ) {
+			$agg['crawl-robots-disallow']['status'] = 'fail';
+			$agg['crawl-robots-disallow']['urls'][] = $robots['url'] ?? '/robots.txt';
+		}
+		if ( ! empty( $sitemap['issues'] ) ) {
+			$agg['crawl-sitemap-missing']['status'] = 'warn';
+			$agg['crawl-sitemap-missing']['urls'][] = $sitemap['url'] ?? '/sitemap_index.xml';
+		}
+
+		foreach ( $url_checks as $u ) {
+			foreach ( $u['rule_results'] ?? array() as $rid => $st ) {
+				if ( ! isset( $agg[ $rid ] ) ) {
+					continue;
+				}
+				if ( 'fail' === $st ) {
+					$agg[ $rid ]['status'] = 'fail';
+					$agg[ $rid ]['urls'][] = (string) ( $u['path'] ?: $u['url'] );
+				} elseif ( 'warn' === $st ) {
+					if ( 'pass' === $agg[ $rid ]['status'] ) {
+						$agg[ $rid ]['status'] = 'warn';
+					}
+					$agg[ $rid ]['urls'][] = (string) ( $u['path'] ?: $u['url'] );
+				}
+			}
+		}
+
+		$counts = array( 'pass' => 0, 'warn' => 0, 'fail' => 0 );
+		foreach ( $agg as $rid => &$r ) {
+			$r['urls'] = array_values( array_unique( $r['urls'] ) );
+			$st        = $r['status'];
+			++$counts[ $st ];
+			$c_key = $r['cat'];
+			if ( isset( $cats[ $c_key ] ) ) {
+				++$cats[ $c_key ][ $st ];
+				$cats[ $c_key ]['scores'][] = ( 'pass' === $st ? 100 : ( 'warn' === $st ? 50 : 0 ) );
+			}
+		}
+		unset( $r );
+
+		$total_weight = 0;
+		$weighted_sum = 0.0;
+		foreach ( $cats as $ck => &$cat ) {
+			$cat_score    = ! empty( $cat['scores'] ) ? round( array_sum( $cat['scores'] ) / count( $cat['scores'] ) ) : 100;
+			$cat['score'] = (int) $cat_score;
+			unset( $cat['scores'] );
+			$weighted_sum += $cat_score * $cat['weight'];
+			$total_weight += $cat['weight'];
+		}
+		unset( $cat );
+
+		$overall = $total_weight > 0 ? (int) round( $weighted_sum / $total_weight ) : 0;
+		$grade   = $overall >= 90 ? 'A' : ( $overall >= 80 ? 'B' : ( $overall >= 70 ? 'C' : ( $overall >= 50 ? 'D' : 'F' ) ) );
+
+		$rules_list = array_values( $agg );
+		usort(
+			$rules_list,
+			static function ( $a, $b ) {
+				$ord = array( 'fail' => 0, 'warn' => 1, 'pass' => 2 );
+				return ( $ord[ $a['status'] ] ?? 9 ) <=> ( $ord[ $b['status'] ] ?? 9 );
+			}
+		);
+
+		return array(
+			'score'      => $overall,
+			'grade'      => $grade,
+			'counts'     => $counts,
+			'categories' => array_values( $cats ),
+			'rules'      => $rules_list,
 		);
 	}
 }

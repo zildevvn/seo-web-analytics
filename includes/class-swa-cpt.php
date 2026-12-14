@@ -92,6 +92,8 @@ class SWA_CPT {
 		$gsc_site_url   = get_post_meta( $post->ID, '_swa_gsc_site_url', true );
 		$brand_keywords = get_post_meta( $post->ID, '_swa_brand_keywords', true );
 		$custom_json    = get_post_meta( $post->ID, '_swa_service_account_json', true );
+		$wp_user        = get_post_meta( $post->ID, '_swa_wp_user', true );
+		$wp_app_pass    = get_post_meta( $post->ID, '_swa_wp_app_pass', true );
 		$last_synced    = get_post_meta( $post->ID, '_swa_last_synced_at', true );
 		?>
 		<table class="form-table">
@@ -137,6 +139,35 @@ class SWA_CPT {
 					<textarea id="swa_service_account_json" name="swa_service_account_json" rows="4" class="large-text code"
 						placeholder="<?php esc_attr_e( 'Để trống nếu dùng chung Service Account JSON ở trang Settings...', 'seo-web-analytics' ); ?>"><?php echo esc_textarea( $custom_json ); ?></textarea>
 					<p class="description"><?php esc_html_e( 'Chỉ điền nếu domain này sử dụng một Google Service Account khác với key mặc định.', 'seo-web-analytics' ); ?></p>
+				</td>
+			</tr>
+			<tr>
+				<th><label for="swa_wp_user"><?php esc_html_e( 'WP-Admin Username (Lấy Focus Keyword)', 'seo-web-analytics' ); ?></label></th>
+				<td>
+					<input type="text" id="swa_wp_user" name="swa_wp_user" class="regular-text"
+						value="<?php echo esc_attr( $wp_user ); ?>"
+						placeholder="admin" autocomplete="off" />
+					<p class="description"><?php esc_html_e( 'Username WordPress có quyền edit_posts trên website đích (để trống nếu là website hiện tại).', 'seo-web-analytics' ); ?></p>
+				</td>
+			</tr>
+			<tr>
+				<th><label for="swa_wp_app_pass"><?php esc_html_e( 'WP Application Password', 'seo-web-analytics' ); ?></label></th>
+				<td>
+					<input type="password" id="swa_wp_app_pass" name="swa_wp_app_pass" class="regular-text"
+						value="<?php echo esc_attr( $wp_app_pass ); ?>"
+						placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" autocomplete="new-password" />
+					<p class="description"><?php esc_html_e( 'Tạo tại WP-Admin website đích → Users → Profile → Application Passwords.', 'seo-web-analytics' ); ?></p>
+					<div style="margin-top:8px;">
+						<a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=swa_download_bridge_plugin' ), 'swa_download_bridge' ) ); ?>" class="button button-secondary">
+							<?php esc_html_e( 'Tải Plugin Bridge (.zip) — Cài 10 giây trên website đích', 'seo-web-analytics' ); ?>
+						</a>
+						<p class="description" style="margin-top:4px;"><?php esc_html_e( 'Không cần sửa code: tải file .zip này rồi vào Plugins → Add New → Upload Plugin trên website đích để cài & kích hoạt.', 'seo-web-analytics' ); ?></p>
+					</div>
+					<details style="margin-top:6px;">
+						<summary style="cursor:pointer;font-size:12px;color:#64748b;"><?php esc_html_e( 'Hoặc xem mã nguồn PHP (nếu muốn dán thủ công)', 'seo-web-analytics' ); ?></summary>
+						<p class="description" style="margin:6px 0;"><?php esc_html_e( 'Dán đoạn code sau vào wp-content/mu-plugins/swa-focus-bridge.php (hoặc functions.php của theme) trên website đích:', 'seo-web-analytics' ); ?></p>
+						<textarea rows="12" readonly class="large-text code" onclick="this.select();"><?php echo esc_textarea( "<?php\nadd_action( 'rest_api_init', function () {\n\tregister_rest_route( 'swa-bridge/v1', '/focus-keywords', array(\n\t\t'methods'             => 'GET',\n\t\t'permission_callback' => function () { return current_user_can( 'edit_posts' ); },\n\t\t'callback'            => function () {\n\t\t\t\$posts = get_posts( array( 'post_type' => get_post_types( array( 'public' => true ) ), 'post_status' => 'publish', 'posts_per_page' => 500 ) );\n\t\t\t\$out   = array();\n\t\t\tforeach ( \$posts as \$p ) {\n\t\t\t\t\$kw = get_post_meta( \$p->ID, 'rank_math_focus_keyword', true );\n\t\t\t\tif ( ! \$kw ) { \$kw = get_post_meta( \$p->ID, '_yoast_wpseo_focuskw', true ); }\n\t\t\t\tif ( \$kw ) {\n\t\t\t\t\t\$url   = get_permalink( \$p->ID );\n\t\t\t\t\t\$out[] = array( 'url' => \$url, 'path' => wp_parse_url( \$url, PHP_URL_PATH ) ?: '/', 'focus_keyword' => (string) \$kw );\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn rest_ensure_response( array( 'items' => \$out ) );\n\t\t},\n\t) );\n} );" ); ?></textarea>
+					</details>
 				</td>
 			</tr>
 			<?php if ( $last_synced ) : ?>
@@ -196,12 +227,16 @@ class SWA_CPT {
 		$gsc_site_url   = isset( $_POST['swa_gsc_site_url'] ) ? sanitize_text_field( wp_unslash( $_POST['swa_gsc_site_url'] ) ) : '';
 		$brand_keywords = isset( $_POST['swa_brand_keywords'] ) ? sanitize_text_field( wp_unslash( $_POST['swa_brand_keywords'] ) ) : '';
 		$custom_json    = isset( $_POST['swa_service_account_json'] ) ? trim( wp_unslash( $_POST['swa_service_account_json'] ) ) : '';
+		$wp_user        = isset( $_POST['swa_wp_user'] ) ? sanitize_text_field( wp_unslash( $_POST['swa_wp_user'] ) ) : '';
+		$wp_app_pass    = isset( $_POST['swa_wp_app_pass'] ) ? sanitize_text_field( wp_unslash( $_POST['swa_wp_app_pass'] ) ) : '';
 
 		update_post_meta( $post_id, '_swa_domain_url', $domain_url );
 		update_post_meta( $post_id, '_swa_ga4_property_id', $ga4_property );
 		update_post_meta( $post_id, '_swa_gsc_site_url', $gsc_site_url );
 		update_post_meta( $post_id, '_swa_brand_keywords', $brand_keywords );
 		update_post_meta( $post_id, '_swa_service_account_json', $custom_json );
+		update_post_meta( $post_id, '_swa_wp_user', $wp_user );
+		update_post_meta( $post_id, '_swa_wp_app_pass', $wp_app_pass );
 
 		if ( isset( $_POST['swa_bulk_urls'] ) ) {
 			$raw_text = wp_unslash( $_POST['swa_bulk_urls'] );

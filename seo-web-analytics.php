@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SWA_VERSION', '1.4.0' );
+define( 'SWA_VERSION', '1.5.1' );
 define( 'SWA_PLUGIN_FILE', __FILE__ );
 define( 'SWA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SWA_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -28,6 +28,7 @@ require_once SWA_PLUGIN_DIR . 'includes/class-swa-sync.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-content.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-technical.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-geo.php';
+require_once SWA_PLUGIN_DIR . 'includes/class-swa-roadmap.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-admin.php';
 
 /**

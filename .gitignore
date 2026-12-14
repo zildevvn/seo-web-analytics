@@ -14,3 +14,4 @@ service-account*.json
 *.key
 .env
 .env.*
+lib

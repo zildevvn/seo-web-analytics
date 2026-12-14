@@ -680,4 +680,615 @@ class SWA_Content {
 
 		return $result;
 	}
+
+	/**
+	 * Scan target URL + related pages on the same domain to provide:
+	 * - Current H1/H2/H3 outline & keyword coverage
+	 * - Concrete H2/H3 optimization + copy-ready in-depth section (Gemini AI)
+	 * - 3-5 specific internal link opportunities from related pages that do not yet link to target URL.
+	 */
+	public static function analyze_page_push_top10( int $site_id, string $url, string $query = '', bool $refresh = false ) {
+		$cache_key = '_swa_top10_opt_' . md5( $url . '|' . mb_strtolower( trim( $query ) ) );
+		if ( ! $refresh ) {
+			$cached = get_post_meta( $site_id, $cache_key, true );
+			if ( is_string( $cached ) && '' !== $cached ) {
+				$dec = json_decode( $cached, true );
+				if ( is_array( $dec ) && ! empty( $dec['url'] ) ) {
+					return $dec;
+				}
+			}
+		}
+
+		$resp = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 12,
+				'redirection' => 3,
+				'sslverify'   => false,
+				'headers'     => array( 'User-Agent' => 'Mozilla/5.0 (compatible; SWA-Top10-Scanner/1.0)' ),
+			)
+		);
+		if ( is_wp_error( $resp ) ) {
+			return $resp;
+		}
+		$status = (int) wp_remote_retrieve_response_code( $resp );
+		$html   = (string) wp_remote_retrieve_body( $resp );
+		if ( $status >= 400 || '' === trim( $html ) ) {
+			return new WP_Error( 'swa_top10_fetch_err', "Không thể đọc trang mục tiêu (HTTP {$status})." );
+		}
+
+		$title = '';
+		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
+			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
+		}
+
+		$extract_headings = static function ( string $tag ) use ( $html ): array {
+			$out = array();
+			if ( preg_match_all( '/<' . $tag . '[^>]*>(.*?)<\/' . $tag . '>/is', $html, $m ) ) {
+				foreach ( $m[1] as $raw ) {
+					$txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw ), ENT_QUOTES, 'UTF-8' ) ) );
+					if ( '' !== $txt ) {
+						$out[] = $txt;
+					}
+				}
+			}
+			return $out;
+		};
+
+		$h1_list    = $extract_headings( 'h1' );
+		$h2_list    = $extract_headings( 'h2' );
+		$h3_list    = $extract_headings( 'h3' );
+		$clean_html = preg_replace( '/<(script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+		$plain_text = trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) $clean_html ) ) );
+		$word_count = '' === $plain_text ? 0 : count( preg_split( '/\s+/', $plain_text ) );
+
+		// Related GSC queries on this URL for semantic coverage.
+		$norm_path   = SWA_Sync::normalize_path( $url );
+		$raw_queries = SWA_DB::get_site_queries( $site_id, 28 );
+		$url_queries = array();
+		foreach ( $raw_queries as $qr ) {
+			if ( SWA_Sync::normalize_path( (string) $qr['page_url'] ) === $norm_path ) {
+				$url_queries[] = array(
+					'query'       => (string) $qr['query'],
+					'impressions' => (int) $qr['curr_impressions'],
+					'position'    => round( (float) $qr['curr_position'], 1 ),
+				);
+			}
+		}
+		usort( $url_queries, static fn( $a, $b ) => $b['impressions'] <=> $a['impressions'] );
+		$top_queries = array_slice( $url_queries, 0, 8 );
+		if ( '' === trim( $query ) && ! empty( $top_queries ) ) {
+			$query = $top_queries[0]['query'];
+		}
+
+		$kw_parts    = array_values( array_filter( array_map( 'trim', explode( ',', $query ) ) ) );
+		$primary_kw  = $kw_parts[0] ?? trim( $query );
+		$kw_low      = mb_strtolower( $primary_kw );
+		$title_low   = mb_strtolower( $title );
+		$h1_low      = mb_strtolower( implode( ' ', $h1_list ) );
+		$h2_low      = mb_strtolower( implode( ' ', $h2_list ) );
+		$body_low    = mb_strtolower( $plain_text );
+
+		$kw_in_title = false;
+		$kw_in_h1    = false;
+		$kw_in_h2    = false;
+		$kw_count    = 0;
+		foreach ( $kw_parts as $kp ) {
+			$kl = mb_strtolower( $kp );
+			if ( '' === $kl ) {
+				continue;
+			}
+			if ( false !== mb_strpos( $title_low, $kl ) ) { $kw_in_title = true; }
+			if ( false !== mb_strpos( $h1_low, $kl ) ) { $kw_in_h1 = true; }
+			if ( false !== mb_strpos( $h2_low, $kl ) ) { $kw_in_h2 = true; }
+			$kw_count += mb_substr_count( $body_low, $kl );
+		}
+
+		// Scan related pages on same domain for 3-5 real internal link opportunities.
+		$internal_links = self::find_internal_link_candidates( $site_id, $url, $norm_path, $query );
+
+		// Gemini AI: Heading H2/H3 improvements + copy-ready in-depth SEO section.
+		$ai_data    = null;
+		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		if ( '' !== $gemini_key ) {
+			$sem_list = array_map( static fn( $q ) => $q['query'], array_slice( $top_queries, 0, 6 ) );
+			$excerpt  = mb_substr( $plain_text, 0, 2200 );
+
+			$prompt = "You are a Senior On-page SEO Strategist helping a Page 2 URL break into Top 10 on Google.\n"
+				. "LANGUAGE RULES:\n"
+				. "- Write `heading_diagnosis`, `insert_location`, `heading_replacements[].action`, `heading_replacements[].reason`, and `internal_link_tips` in VIETNAMESE.\n"
+				. "- Write `heading_replacements[].new_heading`, `deep_section_title`, and `deep_section_html` in the SAME language as the webpage content.\n"
+				. "Target URL: {$url}\n"
+				. "Primary Target Keyword: {$primary_kw}\n"
+				. "Related Keywords: {$query}\n"
+				. "Current Title: {$title}\n"
+				. 'Current H1: ' . ( ! empty( $h1_list ) ? implode( ' | ', $h1_list ) : 'None' ) . "\n"
+				. 'Current H2: ' . ( ! empty( $h2_list ) ? implode( ' | ', array_slice( $h2_list, 0, 12 ) ) : 'None' ) . "\n"
+				. 'Current H3: ' . ( ! empty( $h3_list ) ? implode( ' | ', array_slice( $h3_list, 0, 12 ) ) : 'None' ) . "\n"
+				. 'Related GSC Semantic Queries: ' . ( ! empty( $sem_list ) ? implode( ', ', $sem_list ) : 'N/A' ) . "\n"
+				. "Page Excerpt:\n{$excerpt}\n\n"
+				. "Return ONLY valid JSON with these exact keys:\n"
+				. "{\n"
+				. "  \"heading_diagnosis\": \"2 sentences in Vietnamese explaining the exact heading issue\",\n"
+				. "  \"heading_replacements\": [\n"
+				. "    {\"action\": \"Sửa / Nâng cấp\", \"current_heading\": \"Exact existing H2/H3 from Current H2/H3 above\", \"new_heading\": \"H2: ...\", \"reason\": \"Lý do ngắn gọn\"},\n"
+				. "    {\"action\": \"Thêm mới\", \"current_heading\": \"Ngay dưới mục H3: ...\", \"new_heading\": \"H2: ...\", \"reason\": \"Lý do ngắn gọn\"}\n"
+				. "  ],\n"
+				. "  \"insert_location\": \"Exact instruction in Vietnamese telling which existing H2/H3 to paste the new section right after\",\n"
+				. "  \"deep_section_title\": \"Compelling H2 title containing target keyword naturally\",\n"
+				. "  \"deep_section_html\": \"Complete ready-to-paste HTML section (<h2>, <p>, <h3>, <ul><li>) ~200 words rich in semantic context and practical details\",\n"
+				. "  \"internal_link_tips\": [\"Tip 1 in Vietnamese\", \"Tip 2 in Vietnamese\"]\n"
+				. '}';
+
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
+			$api_resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 30,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode(
+						array(
+							'contents'         => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
+							'generationConfig' => array( 'responseMimeType' => 'application/json' ),
+						)
+					),
+				)
+			);
+			if ( ! is_wp_error( $api_resp ) && 200 === (int) wp_remote_retrieve_response_code( $api_resp ) ) {
+				$body    = json_decode( wp_remote_retrieve_body( $api_resp ), true );
+				$raw_txt = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
+				$parsed  = json_decode( $raw_txt, true );
+				if ( is_array( $parsed ) && ! empty( $parsed['deep_section_html'] ) ) {
+					$ai_data = $parsed;
+				}
+			}
+		}
+
+		$result = array(
+			'url'            => $url,
+			'path'           => $norm_path,
+			'query'          => $query,
+			'scanned_at'     => current_time( 'mysql' ),
+			'title'          => $title,
+			'h1'             => $h1_list,
+			'h2'             => $h2_list,
+			'h3'             => $h3_list,
+			'word_count'     => $word_count,
+			'kw_in_title'    => $kw_in_title,
+			'kw_in_h1'       => $kw_in_h1,
+			'kw_in_h2'       => $kw_in_h2,
+			'kw_count'       => $kw_count,
+			'top_queries'    => $top_queries,
+			'internal_links' => $internal_links,
+			'ai'             => $ai_data,
+		);
+
+		update_post_meta( $site_id, $cache_key, wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );
+
+		return $result;
+	}
+
+	/**
+	 * Find 3-5 related pages on the same domain and check if they already link to target_url.
+	 */
+	private static function find_internal_link_candidates( int $site_id, string $target_url, string $target_path, string $query ): array {
+		$links = SWA_DB::get_site_links( $site_id );
+		if ( empty( $links ) ) {
+			return array();
+		}
+
+		$tokens = array_filter(
+			preg_split( '/[\s\-\/_]+/u', mb_strtolower( $query . ' ' . $target_path ) ),
+			static fn( $t ) => mb_strlen( $t ) >= 3
+		);
+		$tokens = array_values( array_unique( $tokens ) );
+
+		$scored = array();
+		foreach ( $links as $lk ) {
+			$lk_path = SWA_Sync::normalize_path( (string) $lk->url );
+			if ( $lk_path === $target_path ) {
+				continue;
+			}
+			$hay   = mb_strtolower( $lk_path . ' ' . (string) $lk->label );
+			$score = ( '/' === $lk_path ) ? 5 : 0; // Homepage is always a strong internal link source.
+			foreach ( $tokens as $tk ) {
+				if ( false !== mb_strpos( $hay, $tk ) ) {
+					$score += 2;
+				}
+			}
+			$scored[] = array(
+				'url'   => (string) $lk->url,
+				'path'  => $lk_path,
+				'score' => $score,
+			);
+		}
+
+		usort( $scored, static fn( $a, $b ) => $b['score'] <=> $a['score'] );
+		$candidates = array_slice( $scored, 0, 8 );
+
+		$clean_target = untrailingslashit( strtok( $target_url, '?' ) );
+		$kw_parts     = array_values( array_filter( array_map( 'trim', explode( ',', $query ) ) ) );
+		$anchor_main  = ! empty( $kw_parts ) ? $kw_parts[0] : trim( str_replace( array( '-', '/' ), ' ', $target_path ) );
+		$anchors      = array_values(
+			array_unique(
+				array_filter(
+					array(
+						$kw_parts[0] ?? $anchor_main,
+						$kw_parts[1] ?? ( $anchor_main . ' guide' ),
+						$kw_parts[2] ?? ( 'book ' . $anchor_main ),
+					)
+				)
+			)
+		);
+
+		$not_linked = array();
+		$already    = array();
+		foreach ( $candidates as $idx => $cand ) {
+			$resp       = wp_remote_get( $cand['url'], array( 'timeout' => 5, 'sslverify' => false ) );
+			$linked     = false;
+			$cand_title = '';
+			$placement  = 'Chèn vào đoạn mô tả dịch vụ hoặc mục gợi ý liên quan';
+			if ( ! is_wp_error( $resp ) && 200 === (int) wp_remote_retrieve_response_code( $resp ) ) {
+				$c_html = (string) wp_remote_retrieve_body( $resp );
+				if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $c_html, $tm ) ) {
+					$cand_title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
+				}
+				if ( preg_match_all( '/<a[^>]+href=["\']([^"\']+)["\']/is', $c_html, $am ) ) {
+					foreach ( $am[1] as $href ) {
+						$h_norm = untrailingslashit( strtok( (string) $href, '?#' ) );
+						if ( 0 === strcasecmp( $h_norm, $clean_target ) || ( '/' !== $target_path && untrailingslashit( $target_path ) === untrailingslashit( (string) wp_parse_url( $h_norm, PHP_URL_PATH ) ) ) ) {
+							$linked = true;
+							break;
+						}
+					}
+				}
+				if ( ! $linked && preg_match_all( '/<p[^>]*>(.*?)<\/p>/is', $c_html, $pm ) ) {
+					foreach ( $pm[1] as $raw_p ) {
+						$pt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_p ), ENT_QUOTES, 'UTF-8' ) ) );
+						if ( mb_strlen( $pt ) >= 45 ) {
+							$p_low = mb_strtolower( $pt );
+							foreach ( $tokens as $tk ) {
+								if ( false !== mb_strpos( $p_low, $tk ) ) {
+									$placement = 'Trong đoạn: "' . mb_substr( $pt, 0, 110 ) . '..."';
+									break 2;
+								}
+							}
+						}
+					}
+				}
+			}
+
+			$row = array(
+				'source_url'     => $cand['url'],
+				'source_path'    => $cand['path'],
+				'source_title'   => $cand_title ?: $cand['path'],
+				'already_linked' => $linked,
+				'placement'      => $linked ? 'Đã có link sẵn trên trang' : $placement,
+				'anchor_suggest' => $anchors[ $idx % count( $anchors ) ] ?? $anchor_main,
+			);
+			if ( $linked ) {
+				$already[] = $row;
+			} else {
+				$not_linked[] = $row;
+			}
+		}
+
+		return array_slice( array_merge( $not_linked, $already ), 0, 5 );
+	}
+
+	/**
+	 * Batch-scan all tracked URLs of a site to build a real Internal Link Graph
+	 * (outbound links, incoming link counts, H2 headings, and content paragraphs).
+	 */
+	public static function scan_internal_link_graph_batch( int $site_id, int $offset = 0, int $batch_size = 3 ): array {
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 60 );
+		}
+		$links = SWA_DB::get_site_links( $site_id );
+		$total = count( $links );
+
+		if ( 0 === $offset ) {
+			$graph = array(
+				'scanned_at' => current_time( 'mysql' ),
+				'pages'      => array(),
+			);
+		} else {
+			$raw   = get_post_meta( $site_id, '_swa_internal_link_graph', true );
+			$graph = is_string( $raw ) ? json_decode( $raw, true ) : array();
+			if ( ! is_array( $graph ) || ! isset( $graph['pages'] ) ) {
+				$graph = array(
+					'scanned_at' => current_time( 'mysql' ),
+					'pages'      => array(),
+				);
+			}
+		}
+
+		$slice = array_slice( $links, $offset, $batch_size );
+		foreach ( $slice as $lk ) {
+			$url  = (string) $lk->url;
+			$path = SWA_Sync::normalize_path( $url );
+			$host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $url, PHP_URL_HOST ) ) );
+
+			$resp = wp_remote_get(
+				$url,
+				array(
+					'timeout'     => 5,
+					'redirection' => 2,
+					'sslverify'   => false,
+					'headers'     => array( 'User-Agent' => 'Mozilla/5.0 (compatible; SWA-LinkGraph/1.0)' ),
+				)
+			);
+
+			$title      = '';
+			$h2_list    = array();
+			$paragraphs = array();
+			$outbound   = array();
+
+			if ( ! is_wp_error( $resp ) && 200 === (int) wp_remote_retrieve_response_code( $resp ) ) {
+				$html = (string) wp_remote_retrieve_body( $resp );
+				if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
+					$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
+				}
+				if ( preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/is', $html, $hm ) ) {
+					foreach ( array_slice( $hm[1], 0, 12 ) as $raw_h2 ) {
+						$h2_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_h2 ), ENT_QUOTES, 'UTF-8' ) ) );
+						if ( '' !== $h2_txt ) {
+							$h2_list[] = $h2_txt;
+						}
+					}
+				}
+				if ( preg_match_all( '/<p[^>]*>(.*?)<\/p>/is', $html, $pm ) ) {
+					foreach ( $pm[1] as $raw_p ) {
+						$p_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_p ), ENT_QUOTES, 'UTF-8' ) ) );
+						if ( mb_strlen( $p_txt ) >= 45 ) {
+							$paragraphs[] = mb_substr( $p_txt, 0, 260 );
+							if ( count( $paragraphs ) >= 12 ) {
+								break;
+							}
+						}
+					}
+				}
+				if ( preg_match_all( '/<a[^>]+href=["\']([^"\']+)["\']/is', $html, $am ) ) {
+					foreach ( $am[1] as $href ) {
+						$href = trim( (string) $href );
+						if ( '' === $href || 0 === strpos( $href, '#' ) || 0 === strpos( $href, 'mailto:' ) || 0 === strpos( $href, 'tel:' ) || 0 === strpos( $href, 'javascript:' ) ) {
+							continue;
+						}
+						if ( preg_match( '#^https?://#i', $href ) ) {
+							$h_host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $href, PHP_URL_HOST ) ) );
+							if ( $h_host !== $host ) {
+								continue;
+							}
+						}
+						$out_p              = SWA_Sync::normalize_path( $href );
+						$outbound[ $out_p ] = true;
+					}
+				}
+			}
+
+			unset( $outbound[ $path ] );
+			$graph['pages'][ $path ] = array(
+				'url'            => $url,
+				'path'           => $path,
+				'title'          => $title ?: $path,
+				'h2'             => $h2_list,
+				'paragraphs'     => $paragraphs,
+				'outbound_paths' => array_keys( $outbound ),
+				'incoming_count' => 0,
+			);
+		}
+
+		$done = ( $offset + count( $slice ) ) >= $total;
+		if ( $done ) {
+			// Compute incoming link counts across the full graph.
+			foreach ( $graph['pages'] as $p_key => $p_val ) {
+				$graph['pages'][ $p_key ]['incoming_count'] = 0;
+			}
+			foreach ( $graph['pages'] as $src_path => $p_val ) {
+				foreach ( $p_val['outbound_paths'] ?? array() as $dst_path ) {
+					if ( isset( $graph['pages'][ $dst_path ] ) ) {
+						++$graph['pages'][ $dst_path ]['incoming_count'];
+					}
+				}
+			}
+			$graph['scanned_at'] = current_time( 'mysql' );
+		}
+
+		update_post_meta( $site_id, '_swa_internal_link_graph', wp_slash( wp_json_encode( $graph, JSON_UNESCAPED_UNICODE ) ) );
+
+		$plan = array();
+		if ( $done ) {
+			$plan = self::build_internal_link_plan( $site_id, true );
+		}
+
+		return array(
+			'processed' => min( $total, $offset + count( $slice ) ),
+			'total'     => $total,
+			'done'      => $done,
+			'plan'      => $plan,
+		);
+	}
+
+	/**
+	 * Build concrete Internal Linking Action Plan tasks from the cached site link graph + Focus Keywords.
+	 */
+	public static function build_internal_link_plan( int $site_id, bool $sync_actions = true ): array {
+		$raw_graph = get_post_meta( $site_id, '_swa_internal_link_graph', true );
+		$graph     = is_string( $raw_graph ) ? json_decode( $raw_graph, true ) : array();
+		$pages     = is_array( $graph['pages'] ?? null ) ? $graph['pages'] : array();
+		if ( empty( $pages ) ) {
+			return array( 'tasks' => array(), 'created' => 0 );
+		}
+
+		// Pull performance & WP-Admin Focus Keywords for all tracked links.
+		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$start_date = gmdate( 'Y-m-d', strtotime( '-28 days' ) );
+		$prev_end   = gmdate( 'Y-m-d', strtotime( $start_date . ' -1 day' ) );
+		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -27 days' ) );
+		$perf_rows  = SWA_DB::get_links_performance( $site_id, $start_date, $end_date, $prev_start, $prev_end );
+
+		$perf_by_path = array();
+		foreach ( $perf_rows as $pr ) {
+			$pp                  = SWA_Sync::normalize_path( (string) ( $pr['url'] ?? $pr['path'] ?? '/' ) );
+			$perf_by_path[ $pp ] = $pr;
+		}
+
+		$tokenize = static function ( string $str ): array {
+			$stop = array( 'in', 'at', 'of', 'the', 'for', 'and', 'or', 'to', 'a', 'an', 'with', 'from', 'by', 'on', 'va', 'o', 'tai', 'cho', 'cua', 'la' );
+			$raw  = preg_split( '/[\s,.;:!?\/\-_]+/u', mb_strtolower( $str ) );
+			$out  = array();
+			foreach ( is_array( $raw ) ? $raw : array() as $t ) {
+				if ( mb_strlen( $t ) >= 3 && ! in_array( $t, $stop, true ) ) {
+					$out[] = $t;
+				}
+			}
+			return array_values( array_unique( $out ) );
+		};
+
+		// 1. Identify Target URLs that need internal links (low incoming links + high impressions or Page 2).
+		$targets = array();
+		foreach ( $pages as $t_path => $t_page ) {
+			if ( '/' === $t_path ) {
+				continue;
+			}
+			$pr        = $perf_by_path[ $t_path ] ?? array();
+			$impr      = (int) ( $pr['curr_impressions'] ?? 0 );
+			$pos       = round( (float) ( $pr['curr_position'] ?? 0 ), 1 );
+			$inc       = (int) ( $t_page['incoming_count'] ?? 0 );
+			$focus_kw  = trim( (string) ( $pr['primary_keyword'] ?? '' ) );
+
+			// Prioritize pages with < 3 incoming links and either impressions >= 30 or a confirmed Focus Keyword.
+			if ( $inc < 3 && ( $impr >= 30 || '' !== $focus_kw ) ) {
+				$need_score = ( 0 === $inc ? 100 : ( 3 - $inc ) * 25 ) + min( 80, (int) round( $impr / 20 ) ) + ( ( $pos >= 5 && $pos <= 25 ) ? 30 : 0 );
+				$targets[]  = array(
+					'path'       => $t_path,
+					'url'        => (string) $t_page['url'],
+					'title'      => (string) ( $t_page['title'] ?? $t_path ),
+					'focus_kw'   => '' !== $focus_kw ? $focus_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $t_path ) ),
+					'kw_real'    => '' !== $focus_kw,
+					'incoming'   => $inc,
+					'impr'       => $impr,
+					'pos'        => $pos,
+					'need_score' => $need_score,
+				);
+			}
+		}
+
+		usort( $targets, static fn( $a, $b ) => $b['need_score'] <=> $a['need_score'] );
+		$targets = array_slice( $targets, 0, 5 );
+
+		$tasks = array();
+		foreach ( $targets as $tgt ) {
+			$t_tokens = $tokenize( $tgt['focus_kw'] . ' ' . $tgt['path'] );
+			$sources  = array();
+
+			foreach ( $pages as $s_path => $s_page ) {
+				if ( $s_path === $tgt['path'] ) {
+					continue;
+				}
+				// Skip if Source URL ALREADY links to Target URL.
+				if ( in_array( $tgt['path'], $s_page['outbound_paths'] ?? array(), true ) ) {
+					continue;
+				}
+
+				$s_pr    = $perf_by_path[ $s_path ] ?? array();
+				$s_impr  = (int) ( $s_pr['curr_impressions'] ?? 0 );
+				$s_click = (int) ( $s_pr['curr_clicks'] ?? 0 );
+				$s_hay   = mb_strtolower( $s_path . ' ' . ( $s_page['title'] ?? '' ) . ' ' . implode( ' ', $s_page['h2'] ?? array() ) );
+
+				$rel_score = ( '/' === $s_path ) ? 20 : 0;
+				foreach ( $t_tokens as $tk ) {
+					if ( false !== mb_strpos( $s_hay, $tk ) ) {
+						$rel_score += 8;
+					}
+				}
+				$rel_score += min( 30, (int) round( $s_impr / 50 ) ) + min( 20, $s_click );
+
+				if ( $rel_score > 0 ) {
+					$sources[] = array(
+						'path'       => $s_path,
+						'url'        => (string) $s_page['url'],
+						'title'      => (string) ( $s_page['title'] ?? $s_path ),
+						'h2'         => $s_page['h2'] ?? array(),
+						'paragraphs' => $s_page['paragraphs'] ?? array(),
+						'impr'       => $s_impr,
+						'clicks'     => $s_click,
+						'rel_score'  => $rel_score,
+					);
+				}
+			}
+
+			usort( $sources, static fn( $a, $b ) => $b['rel_score'] <=> $a['rel_score'] );
+			$picked_sources = array_slice( $sources, 0, 2 );
+
+			$anchor_pool = array(
+				$tgt['focus_kw'],
+				'xem chi tiết ' . $tgt['focus_kw'],
+				$tgt['focus_kw'] . ' mới nhất',
+			);
+
+			foreach ( $picked_sources as $idx => $src ) {
+				$anchor = $anchor_pool[ $idx % count( $anchor_pool ) ];
+
+				// Find exact paragraph or H2 placement on Source URL.
+				$placement = '';
+				foreach ( $src['paragraphs'] as $p_txt ) {
+					$p_low = mb_strtolower( $p_txt );
+					foreach ( $t_tokens as $tk ) {
+						if ( false !== mb_strpos( $p_low, $tk ) ) {
+							$placement = 'Gắn link ngay trong đoạn: "' . mb_substr( $p_txt, 0, 140 ) . '..."';
+							break 2;
+						}
+					}
+				}
+				if ( '' === $placement ) {
+					if ( ! empty( $src['h2'] ) ) {
+						$placement = 'Chèn 1 câu dẫn tự nhiên ở cuối mục H2 "' . $src['h2'][0] . '" (hoặc cuối bài viết).';
+					} else {
+						$placement = 'Chèn 1 câu dẫn tự nhiên trong phần nội dung chính hoặc mục gợi ý liên quan.';
+					}
+				}
+
+				$prio    = ( 0 === $tgt['incoming'] && $tgt['impr'] >= 100 ) ? 'P1' : 'P2';
+				$kw_note = $tgt['kw_real'] ? "Focus KW (WP-Admin): '{$tgt['focus_kw']}'" : "Chủ đề URL: '{$tgt['focus_kw']}'";
+
+				$tasks[] = array(
+					'site_id'            => $site_id,
+					'priority'           => $prio,
+					'title'              => "[Internal Link] Trỏ từ {$src['path']} → {$tgt['path']}",
+					'evidence'           => "Trang đích {$tgt['path']} mới có {$tgt['incoming']} internal link trỏ về ({$tgt['impr']} impr, Pos {$tgt['pos']}, {$kw_note}). Trang nguồn {$src['path']} ({$src['impr']} impr) chưa có link trỏ về trang đích.",
+					'target_url'         => $tgt['url'],
+					'target_query'       => $tgt['focus_kw'],
+					'cause'              => "Trang nguồn {$src['path']} có liên quan chủ đề nhưng chưa truyền sức mạnh (Link Juice) và tín hiệu ngữ cảnh sang {$tgt['path']}.",
+					'solution'           => "1. Mở trang nguồn để sửa: {$src['url']}\n2. Vị trí chèn: {$placement}\n3. Gắn Anchor Text: '{$anchor}' → trỏ về {$tgt['url']}",
+					'expected_kpi'       => "Tăng Internal Link trỏ về {$tgt['path']} (từ {$tgt['incoming']} lên >= " . ( $tgt['incoming'] + 2 ) . ") và cải thiện thứ hạng '{$tgt['focus_kw']}'.",
+					'measurement_method' => 'Quét lại Internal Link toàn Site để xác nhận link đã được gắn & theo dõi thứ hạng sau 14–28 ngày.',
+				);
+			}
+		}
+
+		$created = 0;
+		if ( $sync_actions && ! empty( $tasks ) ) {
+			$existing = SWA_DB::get_actions( $site_id );
+			$seen     = array();
+			foreach ( $existing as $ex ) {
+				$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = true;
+			}
+			foreach ( $tasks as $tk ) {
+				$k = md5( strtolower( $tk['priority'] . '|' . $tk['title'] ) );
+				if ( isset( $seen[ $k ] ) ) {
+					continue;
+				}
+				$seen[ $k ]     = true;
+				$tk['status']   = 'todo';
+				SWA_DB::save_action( $tk );
+				++$created;
+			}
+		}
+
+		return array(
+			'tasks'   => $tasks,
+			'created' => $created,
+		);
+	}
 }

@@ -3,16 +3,18 @@
  * Database schema and query helpers for SEO Web Analytics.
  */
 
-if ( ! defined( 'ABSPATH' ) ) {
+if (!defined('ABSPATH')) {
 	exit;
 }
 
-class SWA_DB {
+class SWA_DB
+{
 
 	/**
 	 * Get links table name.
 	 */
-	public static function links_table(): string {
+	public static function links_table(): string
+	{
 		global $wpdb;
 		return $wpdb->prefix . 'swa_links';
 	}
@@ -20,7 +22,8 @@ class SWA_DB {
 	/**
 	 * Get metrics table name.
 	 */
-	public static function metrics_table(): string {
+	public static function metrics_table(): string
+	{
 		global $wpdb;
 		return $wpdb->prefix . 'swa_metrics';
 	}
@@ -28,7 +31,8 @@ class SWA_DB {
 	/**
 	 * Get queries table name.
 	 */
-	public static function queries_table(): string {
+	public static function queries_table(): string
+	{
 		global $wpdb;
 		return $wpdb->prefix . 'swa_queries';
 	}
@@ -36,7 +40,8 @@ class SWA_DB {
 	/**
 	 * Get action plan table name.
 	 */
-	public static function actions_table(): string {
+	public static function actions_table(): string
+	{
 		global $wpdb;
 		return $wpdb->prefix . 'swa_actions';
 	}
@@ -44,7 +49,8 @@ class SWA_DB {
 	/**
 	 * Get bot crawl logs table name.
 	 */
-	public static function bot_logs_table(): string {
+	public static function bot_logs_table(): string
+	{
 		global $wpdb;
 		return $wpdb->prefix . 'swa_bot_logs';
 	}
@@ -52,15 +58,16 @@ class SWA_DB {
 	/**
 	 * Create or update custom tables using dbDelta.
 	 */
-	public static function create_tables(): void {
+	public static function create_tables(): void
+	{
 		global $wpdb;
 
 		$charset_collate = $wpdb->get_charset_collate();
-		$links_table     = self::links_table();
-		$metrics_table   = self::metrics_table();
-		$queries_table   = self::queries_table();
-		$actions_table   = self::actions_table();
-		$bot_logs_table  = self::bot_logs_table();
+		$links_table = self::links_table();
+		$metrics_table = self::metrics_table();
+		$queries_table = self::queries_table();
+		$actions_table = self::actions_table();
+		$bot_logs_table = self::bot_logs_table();
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -71,6 +78,8 @@ class SWA_DB {
 			url_hash CHAR(32) NOT NULL,
 			path VARCHAR(1024) NOT NULL DEFAULT '/',
 			label VARCHAR(255) NOT NULL DEFAULT '',
+			primary_keyword VARCHAR(255) NOT NULL DEFAULT '',
+			target_intent VARCHAR(32) NOT NULL DEFAULT '',
 			status VARCHAR(20) NOT NULL DEFAULT 'active',
 			last_synced_at DATETIME NULL DEFAULT NULL,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -166,53 +175,88 @@ class SWA_DB {
 			KEY crawled_at (crawled_at)
 		) {$charset_collate};";
 
-		dbDelta( $sql_links );
-		dbDelta( $sql_metrics );
-		dbDelta( $sql_queries );
-		dbDelta( $sql_actions );
-		dbDelta( $sql_bot_logs );
+		dbDelta($sql_links);
+		dbDelta($sql_metrics);
+		dbDelta($sql_queries);
+		dbDelta($sql_actions);
+		dbDelta($sql_bot_logs);
 
-		update_option( 'swa_db_version', SWA_VERSION );
+		update_option('swa_db_version', SWA_VERSION);
 	}
 
 	/**
 	 * Normalize a URL into a consistent path and hash.
 	 */
-	public static function normalize_url( string $raw_url, string $base_domain = '' ): array {
-		$raw_url = trim( $raw_url );
-		if ( '' === $raw_url ) {
+	public static function normalize_url(string $raw_url, string $base_domain = ''): array
+	{
+		$raw_url = trim($raw_url);
+		if ('' === $raw_url) {
 			return array();
 		}
 
 		// Allow entering relative path if base_domain is provided.
-		if ( 0 === strpos( $raw_url, '/' ) && '' !== $base_domain ) {
-			$raw_url = rtrim( $base_domain, '/' ) . $raw_url;
-		} elseif ( ! preg_match( '#^https?://#i', $raw_url ) ) {
-			$raw_url = 'https://' . ltrim( $raw_url, '/' );
+		if (0 === strpos($raw_url, '/') && '' !== $base_domain) {
+			$raw_url = rtrim($base_domain, '/') . $raw_url;
+		} elseif (!preg_match('#^https?://#i', $raw_url)) {
+			$raw_url = 'https://' . ltrim($raw_url, '/');
 		}
 
-		$parsed = wp_parse_url( $raw_url );
-		if ( empty( $parsed['host'] ) ) {
+		$parsed = wp_parse_url($raw_url);
+		if (empty($parsed['host'])) {
 			return array();
 		}
 
-		$scheme = strtolower( $parsed['scheme'] ?? 'https' );
-		$host   = strtolower( $parsed['host'] );
-		$path   = $parsed['path'] ?? '/';
-		$path   = '/' . ltrim( $path, '/' );
-		if ( '/' !== $path ) {
-			$path = rtrim( $path, '/' );
+		$scheme = strtolower($parsed['scheme'] ?? 'https');
+		$host = strtolower($parsed['host']);
+		$path = $parsed['path'] ?? '/';
+		$path = '/' . ltrim($path, '/');
+		if ('/' !== $path) {
+			$path = rtrim($path, '/');
 		}
-		$query = ! empty( $parsed['query'] ) ? '?' . $parsed['query'] : '';
+		$query = '';
+		if (!empty($parsed['query'])) {
+			$clean_q = self::strip_tracking_query_params((string) $parsed['query']);
+			$query = '' !== $clean_q ? '?' . $clean_q : '';
+		}
 
 		$clean_url = $scheme . '://' . $host . $path . $query;
 		$full_path = $path . $query;
 
 		return array(
-			'url'      => $clean_url,
-			'url_hash' => md5( strtolower( $clean_url ) ),
-			'path'     => $full_path,
+			'url' => $clean_url,
+			'url_hash' => md5(strtolower($clean_url)),
+			'path' => $full_path,
 		);
+	}
+
+	/**
+	 * Strip known search/ads/social tracking query parameters while preserving functional params.
+	 */
+	public static function strip_tracking_query_params(string $query_string): string
+	{
+		if ('' === $query_string) {
+			return '';
+		}
+
+		parse_str($query_string, $params);
+		if (!is_array($params) || empty($params)) {
+			return '';
+		}
+
+		$tracking_keys = array(
+			'ved', 'ictx', 'usg', 'ei', 'sa', 'opi', 'sca_esv', 'source', 'cd', 'cad', 'uact',
+			'srsltid', 'gclid', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', 'yclid',
+			'ttclid', 'li_fat_id', 'mc_cid', 'mc_eid', '_ga', '_gl', 'ref', 'referrer',
+		);
+
+		foreach (array_keys($params) as $k) {
+			$kl = strtolower((string) $k);
+			if (0 === strpos($kl, 'utm_') || in_array($kl, $tracking_keys, true)) {
+				unset($params[$k]);
+			}
+		}
+
+		return empty($params) ? '' : http_build_query($params);
 	}
 
 	/**
@@ -220,59 +264,60 @@ class SWA_DB {
 	 *
 	 * @return array{added:int, removed:int, total:int}
 	 */
-	public static function sync_site_links( int $site_id, array $raw_urls, string $base_domain = '' ): array {
+	public static function sync_site_links(int $site_id, array $raw_urls, string $base_domain = ''): array
+	{
 		global $wpdb;
 		$table = self::links_table();
 
 		$normalized_map = array();
-		foreach ( $raw_urls as $line ) {
-			$norm = self::normalize_url( (string) $line, $base_domain );
-			if ( ! empty( $norm ) ) {
-				$normalized_map[ $norm['url_hash'] ] = $norm;
+		foreach ($raw_urls as $line) {
+			$norm = self::normalize_url((string) $line, $base_domain);
+			if (!empty($norm)) {
+				$normalized_map[$norm['url_hash']] = $norm;
 			}
 		}
 
 		$existing = $wpdb->get_results(
-			$wpdb->prepare( "SELECT id, url_hash FROM {$table} WHERE site_id = %d", $site_id ),
+			$wpdb->prepare("SELECT id, url_hash FROM {$table} WHERE site_id = %d", $site_id),
 			OBJECT_K
 		);
 
 		$existing_hashes = array();
-		if ( $existing ) {
-			foreach ( $existing as $row ) {
-				$existing_hashes[ $row->url_hash ] = (int) $row->id;
+		if ($existing) {
+			foreach ($existing as $row) {
+				$existing_hashes[$row->url_hash] = (int) $row->id;
 			}
 		}
 
-		$added   = 0;
+		$added = 0;
 		$removed = 0;
 
-		foreach ( $normalized_map as $hash => $item ) {
-			if ( isset( $existing_hashes[ $hash ] ) ) {
+		foreach ($normalized_map as $hash => $item) {
+			if (isset($existing_hashes[$hash])) {
 				$wpdb->update(
 					$table,
 					array(
-						'url'    => $item['url'],
-						'path'   => $item['path'],
+						'url' => $item['url'],
+						'path' => $item['path'],
 						'status' => 'active',
 					),
-					array( 'id' => $existing_hashes[ $hash ] ),
-					array( '%s', '%s', '%s' ),
-					array( '%d' )
+					array('id' => $existing_hashes[$hash]),
+					array('%s', '%s', '%s'),
+					array('%d')
 				);
 			} else {
 				$inserted = $wpdb->insert(
 					$table,
 					array(
-						'site_id'  => $site_id,
-						'url'      => $item['url'],
+						'site_id' => $site_id,
+						'url' => $item['url'],
 						'url_hash' => $item['url_hash'],
-						'path'     => $item['path'],
-						'status'   => 'active',
+						'path' => $item['path'],
+						'status' => 'active',
 					),
-					array( '%d', '%s', '%s', '%s', '%s' )
+					array('%d', '%s', '%s', '%s', '%s')
 				);
-				if ( $inserted ) {
+				if ($inserted) {
 					$added++;
 				}
 			}
@@ -280,29 +325,30 @@ class SWA_DB {
 
 		// Delete URLs removed from the list (along with their link-level metrics).
 		$metrics_table = self::metrics_table();
-		foreach ( $existing_hashes as $hash => $link_id ) {
-			if ( ! isset( $normalized_map[ $hash ] ) ) {
-				$wpdb->delete( $table, array( 'id' => $link_id ), array( '%d' ) );
-				$wpdb->delete( $metrics_table, array( 'link_id' => $link_id ), array( '%d' ) );
+		foreach ($existing_hashes as $hash => $link_id) {
+			if (!isset($normalized_map[$hash])) {
+				$wpdb->delete($table, array('id' => $link_id), array('%d'));
+				$wpdb->delete($metrics_table, array('link_id' => $link_id), array('%d'));
 				$removed++;
 			}
 		}
 
 		return array(
-			'added'   => $added,
+			'added' => $added,
 			'removed' => $removed,
-			'total'   => count( $normalized_map ),
+			'total' => count($normalized_map),
 		);
 	}
 
 	/**
 	 * Get all active links for a site (or all sites if $site_id === 0).
 	 */
-	public static function get_site_links( int $site_id = 0 ): array {
+	public static function get_site_links(int $site_id = 0): array
+	{
 		global $wpdb;
 		$table = self::links_table();
 
-		if ( $site_id > 0 ) {
+		if ($site_id > 0) {
 			return $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT * FROM {$table} WHERE site_id = %d AND status = 'active' ORDER BY id ASC",
@@ -311,14 +357,15 @@ class SWA_DB {
 			);
 		}
 
-		return $wpdb->get_results( "SELECT * FROM {$table} WHERE status = 'active' ORDER BY site_id ASC, id ASC" );
+		return $wpdb->get_results("SELECT * FROM {$table} WHERE status = 'active' ORDER BY site_id ASC, id ASC");
 	}
 
 	/**
 	 * Upsert a daily metric row.
 	 * Note: link_id = 0 represents site-wide aggregate metrics.
 	 */
-	public static function upsert_metric( array $data ): void {
+	public static function upsert_metric(array $data): void
+	{
 		global $wpdb;
 		$table = self::metrics_table();
 
@@ -349,31 +396,32 @@ class SWA_DB {
 			(int) $data['site_id'],
 			(int) $data['link_id'],
 			$data['metric_date'],
-			(int) ( $data['gsc_clicks'] ?? 0 ),
-			(int) ( $data['gsc_impressions'] ?? 0 ),
-			(float) ( $data['gsc_ctr'] ?? 0 ),
-			(float) ( $data['gsc_position'] ?? 0 ),
-			(int) ( $data['ga4_sessions'] ?? 0 ),
-			(int) ( $data['ga4_engaged_sessions'] ?? 0 ),
-			(float) ( $data['ga4_engagement_rate'] ?? 0 ),
-			(float) ( $data['ga4_avg_engagement_time'] ?? 0 ),
-			(int) ( $data['ga4_key_events'] ?? 0 ),
-			(float) ( $data['ga4_revenue'] ?? 0 ),
-			current_time( 'mysql' )
+			(int) ($data['gsc_clicks'] ?? 0),
+			(int) ($data['gsc_impressions'] ?? 0),
+			(float) ($data['gsc_ctr'] ?? 0),
+			(float) ($data['gsc_position'] ?? 0),
+			(int) ($data['ga4_sessions'] ?? 0),
+			(int) ($data['ga4_engaged_sessions'] ?? 0),
+			(float) ($data['ga4_engagement_rate'] ?? 0),
+			(float) ($data['ga4_avg_engagement_time'] ?? 0),
+			(int) ($data['ga4_key_events'] ?? 0),
+			(float) ($data['ga4_revenue'] ?? 0),
+			current_time('mysql')
 		);
 
-		$wpdb->query( $sql );
+		$wpdb->query($sql);
 	}
 
 	/**
 	 * Query aggregated site-wide KPIs for a date range.
 	 * Uses link_id = 0 if available; falls back to summing tracked links.
 	 */
-	public static function get_overview_kpis( int $site_id, string $start_date, string $end_date ): array {
+	public static function get_overview_kpis(int $site_id, string $start_date, string $end_date): array
+	{
 		global $wpdb;
 		$table = self::metrics_table();
 
-		$where_site = $site_id > 0 ? $wpdb->prepare( 'AND site_id = %d', $site_id ) : '';
+		$where_site = $site_id > 0 ? $wpdb->prepare('AND site_id = %d', $site_id) : '';
 
 		$row = $wpdb->get_row(
 			$wpdb->prepare(
@@ -394,33 +442,34 @@ class SWA_DB {
 			ARRAY_A
 		);
 
-		$clicks      = (int) ( $row['clicks'] ?? 0 );
-		$impressions = (int) ( $row['impressions'] ?? 0 );
-		$sessions    = (int) ( $row['sessions'] ?? 0 );
-		$engaged     = (int) ( $row['engaged_sessions'] ?? 0 );
+		$clicks = (int) ($row['clicks'] ?? 0);
+		$impressions = (int) ($row['impressions'] ?? 0);
+		$sessions = (int) ($row['sessions'] ?? 0);
+		$engaged = (int) ($row['engaged_sessions'] ?? 0);
 
 		return array(
-			'clicks'              => $clicks,
-			'impressions'         => $impressions,
-			'ctr'                 => $impressions > 0 ? round( ( $clicks / $impressions ) * 100, 2 ) : 0.0,
-			'position'            => round( (float) ( $row['avg_position'] ?? 0 ), 1 ),
-			'sessions'            => $sessions,
-			'engaged_sessions'    => $engaged,
-			'engagement_rate'     => $sessions > 0 ? round( ( $engaged / $sessions ) * 100, 2 ) : 0.0,
-			'avg_engagement_time' => round( (float) ( $row['avg_engagement_time'] ?? 0 ), 1 ),
-			'key_events'          => (int) ( $row['key_events'] ?? 0 ),
-			'revenue'             => round( (float) ( $row['revenue'] ?? 0 ), 2 ),
+			'clicks' => $clicks,
+			'impressions' => $impressions,
+			'ctr' => $impressions > 0 ? round(($clicks / $impressions) * 100, 2) : 0.0,
+			'position' => round((float) ($row['avg_position'] ?? 0), 1),
+			'sessions' => $sessions,
+			'engaged_sessions' => $engaged,
+			'engagement_rate' => $sessions > 0 ? round(($engaged / $sessions) * 100, 2) : 0.0,
+			'avg_engagement_time' => round((float) ($row['avg_engagement_time'] ?? 0), 1),
+			'key_events' => (int) ($row['key_events'] ?? 0),
+			'revenue' => round((float) ($row['revenue'] ?? 0), 2),
 		);
 	}
 
 	/**
 	 * Query daily trend series for Executive Overview or a specific link.
 	 */
-	public static function get_daily_trend( int $site_id, string $start_date, string $end_date, int $link_id = 0 ): array {
+	public static function get_daily_trend(int $site_id, string $start_date, string $end_date, int $link_id = 0): array
+	{
 		global $wpdb;
 		$table = self::metrics_table();
 
-		$where_site = $site_id > 0 ? $wpdb->prepare( 'AND site_id = %d', $site_id ) : '';
+		$where_site = $site_id > 0 ? $wpdb->prepare('AND site_id = %d', $site_id) : '';
 
 		return $wpdb->get_results(
 			$wpdb->prepare(
@@ -456,10 +505,10 @@ class SWA_DB {
 		string $prev_end
 	): array {
 		global $wpdb;
-		$links_table   = self::links_table();
+		$links_table = self::links_table();
 		$metrics_table = self::metrics_table();
 
-		$where_site = $site_id > 0 ? $wpdb->prepare( 'WHERE l.site_id = %d AND l.status = %s', $site_id, 'active' ) : $wpdb->prepare( 'WHERE l.status = %s', 'active' );
+		$where_site = $site_id > 0 ? $wpdb->prepare('WHERE l.site_id = %d AND l.status = %s', $site_id, 'active') : $wpdb->prepare('WHERE l.status = %s', 'active');
 
 		$sql = $wpdb->prepare(
 			"SELECT
@@ -467,6 +516,9 @@ class SWA_DB {
 				l.site_id,
 				l.url,
 				l.path,
+				l.label,
+				l.primary_keyword,
+				l.target_intent,
 				l.last_synced_at,
 				COALESCE(SUM(CASE WHEN m.metric_date BETWEEN %s AND %s THEN m.gsc_clicks ELSE 0 END), 0) AS curr_clicks,
 				COALESCE(SUM(CASE WHEN m.metric_date BETWEEN %s AND %s THEN m.gsc_impressions ELSE 0 END), 0) AS curr_impressions,
@@ -486,63 +538,77 @@ class SWA_DB {
 			{$where_site}
 			GROUP BY l.id
 			ORDER BY curr_clicks DESC, curr_sessions DESC, l.id ASC",
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$start_date, $end_date,
-			$prev_start, $prev_end,
-			$prev_start, $prev_end,
-			$prev_start, $prev_end,
-			$prev_start, $prev_end,
-			$prev_start, $end_date
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$start_date,
+			$end_date,
+			$prev_start,
+			$prev_end,
+			$prev_start,
+			$prev_end,
+			$prev_start,
+			$prev_end,
+			$prev_start,
+			$prev_end,
+			$prev_start,
+			$end_date
 		);
 
-		return $wpdb->get_results( $sql, ARRAY_A );
+		return $wpdb->get_results($sql, ARRAY_A);
 	}
 
 	/**
 	 * Replace cached queries for a given site_id & period_days.
 	 */
-	public static function replace_site_queries( int $site_id, int $period_days, array $rows ): void {
+	public static function replace_site_queries(int $site_id, int $period_days, array $rows): void
+	{
 		global $wpdb;
 		$table = self::queries_table();
 
 		$wpdb->delete(
 			$table,
 			array(
-				'site_id'     => $site_id,
+				'site_id' => $site_id,
 				'period_days' => $period_days,
 			),
-			array( '%d', '%d' )
+			array('%d', '%d')
 		);
 
-		$now = current_time( 'mysql' );
-		foreach ( $rows as $row ) {
+		$now = current_time('mysql');
+		foreach ($rows as $row) {
 			$wpdb->insert(
 				$table,
 				array(
-					'site_id'          => $site_id,
-					'link_id'          => (int) ( $row['link_id'] ?? 0 ),
-					'period_days'      => $period_days,
-					'query'            => (string) $row['query'],
-					'query_hash'       => (string) $row['query_hash'],
-					'page_url'         => (string) $row['page_url'],
-					'page_hash'        => (string) $row['page_hash'],
-					'curr_clicks'      => (int) ( $row['curr_clicks'] ?? 0 ),
-					'curr_impressions' => (int) ( $row['curr_impressions'] ?? 0 ),
-					'curr_ctr'         => (float) ( $row['curr_ctr'] ?? 0 ),
-					'curr_position'    => (float) ( $row['curr_position'] ?? 0 ),
-					'prev_clicks'      => (int) ( $row['prev_clicks'] ?? 0 ),
-					'prev_impressions' => (int) ( $row['prev_impressions'] ?? 0 ),
-					'prev_position'    => (float) ( $row['prev_position'] ?? 0 ),
-					'intent'           => (string) ( $row['intent'] ?? 'informational' ),
-					'updated_at'       => $now,
+					'site_id' => $site_id,
+					'link_id' => (int) ($row['link_id'] ?? 0),
+					'period_days' => $period_days,
+					'query' => (string) $row['query'],
+					'query_hash' => (string) $row['query_hash'],
+					'page_url' => (string) $row['page_url'],
+					'page_hash' => (string) $row['page_hash'],
+					'curr_clicks' => (int) ($row['curr_clicks'] ?? 0),
+					'curr_impressions' => (int) ($row['curr_impressions'] ?? 0),
+					'curr_ctr' => (float) ($row['curr_ctr'] ?? 0),
+					'curr_position' => (float) ($row['curr_position'] ?? 0),
+					'prev_clicks' => (int) ($row['prev_clicks'] ?? 0),
+					'prev_impressions' => (int) ($row['prev_impressions'] ?? 0),
+					'prev_position' => (float) ($row['prev_position'] ?? 0),
+					'intent' => (string) ($row['intent'] ?? 'informational'),
+					'updated_at' => $now,
 				),
-				array( '%d', '%d', '%d', '%s', '%s', '%s', '%s', '%d', '%d', '%f', '%f', '%d', '%d', '%f', '%s', '%s' )
+				array('%d', '%d', '%d', '%s', '%s', '%s', '%s', '%d', '%d', '%f', '%f', '%d', '%d', '%f', '%s', '%s')
 			);
 		}
 	}
@@ -550,11 +616,12 @@ class SWA_DB {
 	/**
 	 * Get cached queries for a site (or all sites) and period_days.
 	 */
-	public static function get_site_queries( int $site_id, int $period_days ): array {
+	public static function get_site_queries(int $site_id, int $period_days): array
+	{
 		global $wpdb;
 		$table = self::queries_table();
 
-		if ( $site_id > 0 ) {
+		if ($site_id > 0) {
 			return $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT * FROM {$table} WHERE site_id = %d AND period_days = %d ORDER BY curr_clicks DESC, curr_impressions DESC",
@@ -577,11 +644,12 @@ class SWA_DB {
 	/**
 	 * Get SEO Action Plan tasks.
 	 */
-	public static function get_actions( int $site_id = 0 ): array {
+	public static function get_actions(int $site_id = 0): array
+	{
 		global $wpdb;
 		$table = self::actions_table();
 
-		if ( $site_id > 0 ) {
+		if ($site_id > 0) {
 			return $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT * FROM {$table} WHERE site_id = %d OR site_id = 0 ORDER BY FIELD(status, 'in_progress', 'todo', 'done'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
@@ -600,88 +668,92 @@ class SWA_DB {
 	/**
 	 * Insert or update an SEO Action Plan task.
 	 */
-	public static function save_action( array $data ): int {
+	public static function save_action(array $data): int
+	{
 		global $wpdb;
 		$table = self::actions_table();
-		$now   = current_time( 'mysql' );
-		$id    = absint( $data['id'] ?? 0 );
+		$now = current_time('mysql');
+		$id = absint($data['id'] ?? 0);
 
 		$fields = array(
-			'site_id'       => absint( $data['site_id'] ?? 0 ),
-			'priority'      => in_array( $data['priority'] ?? '', array( 'P1', 'P2', 'P3', 'P4' ), true ) ? $data['priority'] : 'P2',
-			'status'        => in_array( $data['status'] ?? '', array( 'todo', 'in_progress', 'done' ), true ) ? $data['status'] : 'todo',
-			'title'         => sanitize_text_field( $data['title'] ?? '' ),
-			'evidence'      => sanitize_textarea_field( $data['evidence'] ?? '' ),
-			'target_url'    => esc_url_raw( $data['target_url'] ?? '' ),
-			'target_query'  => sanitize_text_field( $data['target_query'] ?? '' ),
-			'cause'         => sanitize_textarea_field( $data['cause'] ?? '' ),
-			'solution'           => sanitize_textarea_field( $data['solution'] ?? '' ),
-			'expected_kpi'       => sanitize_text_field( $data['expected_kpi'] ?? '' ),
-			'measurement_method' => sanitize_textarea_field( $data['measurement_method'] ?? '' ),
-			'baseline_json'      => is_string( $data['baseline_json'] ?? '' ) ? $data['baseline_json'] : '',
-			'updated_at'    => $now,
+			'site_id' => absint($data['site_id'] ?? 0),
+			'priority' => in_array($data['priority'] ?? '', array('P1', 'P2', 'P3', 'P4'), true) ? $data['priority'] : 'P2',
+			'status' => in_array($data['status'] ?? '', array('todo', 'in_progress', 'done'), true) ? $data['status'] : 'todo',
+			'title' => sanitize_text_field($data['title'] ?? ''),
+			'evidence' => sanitize_textarea_field($data['evidence'] ?? ''),
+			'target_url' => esc_url_raw($data['target_url'] ?? ''),
+			'target_query' => sanitize_text_field($data['target_query'] ?? ''),
+			'cause' => sanitize_textarea_field($data['cause'] ?? ''),
+			'solution' => sanitize_textarea_field($data['solution'] ?? ''),
+			'expected_kpi' => sanitize_text_field($data['expected_kpi'] ?? ''),
+			'measurement_method' => sanitize_textarea_field($data['measurement_method'] ?? ''),
+			'baseline_json' => is_string($data['baseline_json'] ?? '') ? $data['baseline_json'] : '',
+			'updated_at' => $now,
 		);
 
-		if ( 'done' === $fields['status'] ) {
+		if ('done' === $fields['status']) {
 			$fields['completed_at'] = $now;
 		}
 
-		if ( $id > 0 ) {
-			$wpdb->update( $table, $fields, array( 'id' => $id ) );
+		if ($id > 0) {
+			$wpdb->update($table, $fields, array('id' => $id));
 			return $id;
 		}
 
 		$fields['created_at'] = $now;
-		$wpdb->insert( $table, $fields );
+		$wpdb->insert($table, $fields);
 		return (int) $wpdb->insert_id;
 	}
 
 	/**
 	 * Update task status quickly.
 	 */
-	public static function update_action_status( int $id, string $status ): bool {
+	public static function update_action_status(int $id, string $status): bool
+	{
 		global $wpdb;
-		if ( ! in_array( $status, array( 'todo', 'in_progress', 'done' ), true ) ) {
+		if (!in_array($status, array('todo', 'in_progress', 'done'), true)) {
 			return false;
 		}
-		$now    = current_time( 'mysql' );
+		$now = current_time('mysql');
 		$fields = array(
-			'status'       => $status,
-			'updated_at'   => $now,
+			'status' => $status,
+			'updated_at' => $now,
 			'completed_at' => 'done' === $status ? $now : null,
 		);
-		return false !== $wpdb->update( self::actions_table(), $fields, array( 'id' => $id ) );
+		return false !== $wpdb->update(self::actions_table(), $fields, array('id' => $id));
 	}
 
 	/**
 	 * Delete an action task.
 	 */
-	public static function delete_action( int $id ): bool {
+	public static function delete_action(int $id): bool
+	{
 		global $wpdb;
-		return false !== $wpdb->delete( self::actions_table(), array( 'id' => $id ), array( '%d' ) );
+		return false !== $wpdb->delete(self::actions_table(), array('id' => $id), array('%d'));
 	}
 
 	/**
 	 * Insert a bot crawl log row.
 	 */
-	public static function insert_bot_log( array $data ): bool {
+	public static function insert_bot_log(array $data): bool
+	{
 		global $wpdb;
 		$table = self::bot_logs_table();
 
 		$res = $wpdb->insert(
 			$table,
 			array(
-				'site_id'     => (int) ( $data['site_id'] ?? 0 ),
-				'bot_name'    => substr( sanitize_text_field( (string) ( $data['bot_name'] ?? '' ) ), 0, 64 ),
-				'bot_group'   => substr( sanitize_text_field( (string) ( $data['bot_group'] ?? 'ai_search' ) ), 0, 32 ),
-				'url_path'    => substr( (string) ( $data['url_path'] ?? '/' ), 0, 1024 ),
-				'full_url'    => substr( esc_url_raw( (string) ( $data['full_url'] ?? '' ) ), 0, 2048 ),
-				'http_status' => max( 0, min( 599, (int) ( $data['http_status'] ?? 200 ) ) ),
-				'user_agent'  => substr( sanitize_text_field( (string) ( $data['user_agent'] ?? '' ) ), 0, 512 ),
-				'source'      => substr( sanitize_text_field( (string) ( $data['source'] ?? 'wp_hook' ) ), 0, 24 ),
-				'crawled_at'  => ! empty( $data['crawled_at'] ) ? (string) $data['crawled_at'] : current_time( 'mysql' ),
+				'site_id' => (int) ($data['site_id'] ?? 0),
+				'bot_name' => substr(sanitize_text_field((string) ($data['bot_name'] ?? '')), 0, 64),
+				'bot_group' => substr(sanitize_text_field((string) ($data['bot_group'] ?? 'ai_search')), 0, 32),
+				'url_path' => substr((string) ($data['url_path'] ?? '/'), 0, 1024),
+				'full_url' => substr(esc_url_raw((string) ($data['full_url'] ?? '')), 0, 2048),
+				'http_status' => max(0, min(599, (int) ($data['http_status'] ?? 200))),
+				'user_agent' => substr(sanitize_text_field((string) ($data['user_agent'] ?? '')), 0, 512),
+				'source' => substr(sanitize_text_field((string) ($data['source'] ?? 'wp_hook')), 0, 24),
+				'crawled_at' => !empty($data['crawled_at']) ? (string) $data['crawled_at'] : current_time('mysql'),
 			),
-			array( '%d', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s' )
+			array('%d', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s')
 		);
 
 		return false !== $res;
@@ -690,11 +762,12 @@ class SWA_DB {
 	/**
 	 * Get aggregated bot crawl logs summary for a site within $days.
 	 */
-	public static function get_bot_logs_summary( int $site_id, int $days = 30 ): array {
+	public static function get_bot_logs_summary(int $site_id, int $days = 30): array
+	{
 		global $wpdb;
-		$table      = self::bot_logs_table();
-		$since      = gmdate( 'Y-m-d H:i:s', time() - ( max( 1, $days ) * DAY_IN_SECONDS ) );
-		$site_where = $wpdb->prepare( '(site_id = %d OR site_id = 0)', $site_id );
+		$table = self::bot_logs_table();
+		$since = gmdate('Y-m-d H:i:s', time() - (max(1, $days) * DAY_IN_SECONDS));
+		$site_where = $wpdb->prepare('(site_id = %d OR site_id = 0)', $site_id);
 
 		// Per-bot summary.
 		$by_bot = $wpdb->get_results(
@@ -766,21 +839,43 @@ class SWA_DB {
 		);
 
 		return array(
-			'by_bot'          => is_array( $by_bot ) ? $by_bot : array(),
-			'url_rows'        => is_array( $url_rows ) ? $url_rows : array(),
-			'errors'          => is_array( $errors ) ? $errors : array(),
-			'ai_search_paths' => is_array( $ai_search_paths ) ? $ai_search_paths : array(),
-			'any_bot_paths'   => is_array( $any_bot_paths ) ? $any_bot_paths : array(),
+			'by_bot' => is_array($by_bot) ? $by_bot : array(),
+			'url_rows' => is_array($url_rows) ? $url_rows : array(),
+			'errors' => is_array($errors) ? $errors : array(),
+			'ai_search_paths' => is_array($ai_search_paths) ? $ai_search_paths : array(),
+			'any_bot_paths' => is_array($any_bot_paths) ? $any_bot_paths : array(),
 		);
 	}
 
 	/**
 	 * Prune bot logs older than $retention_days to keep table lean.
 	 */
-	public static function prune_old_bot_logs( int $retention_days = 90 ): void {
+	public static function prune_old_bot_logs(int $retention_days = 90): void
+	{
 		global $wpdb;
-		$table  = self::bot_logs_table();
-		$cutoff = gmdate( 'Y-m-d H:i:s', time() - ( max( 7, $retention_days ) * DAY_IN_SECONDS ) );
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE crawled_at < %s", $cutoff ) );
+		$table = self::bot_logs_table();
+		$cutoff = gmdate('Y-m-d H:i:s', time() - (max(7, $retention_days) * DAY_IN_SECONDS));
+		$wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE crawled_at < %s", $cutoff));
+	}
+
+	/**
+	 * Update confirmed Primary Keyword & Target Search Intent for a tracked URL.
+	 */
+	public static function update_link_keyword_mapping(int $link_id, string $primary_keyword, string $target_intent = ''): bool
+	{
+		global $wpdb;
+		if ($link_id <= 0) {
+			return false;
+		}
+		return false !== $wpdb->update(
+			self::links_table(),
+			array(
+				'primary_keyword' => sanitize_text_field($primary_keyword),
+				'target_intent' => sanitize_key($target_intent),
+			),
+			array('id' => $link_id),
+			array('%s', '%s'),
+			array('%d')
+		);
 	}
 }
