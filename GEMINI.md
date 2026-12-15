@@ -30,6 +30,11 @@ Whenever modifying `SWA_Sync::auto_generate_actions()`, `SWA_Content`, or Tab 04
 4. **Deterministic Priority Ranking (from SEOmator `priority.ts`)**:
    - Score urgency with `rule_weight × category_weight × severity (fail=1, warn=0.5, unmeasured=0) × affected_share` and deterministic tie-breakers (`priority DESC`, `rule_weight DESC`, `id ASC`).
    - Treat `unmeasured` checks as weight `0` (never fail or rank unmeasured items as urgent bugs).
+5. **Conversion-First SXO & FLOW Win-Stage Prioritization (from `lib/claude-seo` `seo-sxo` & `seo-flow` Win)**:
+   - Sort landing pages by Conversion Potential (`key_events`, `transactional`/`commercial` query share, BOFU URL pattern, `sessions`) before allocating P1–P4 task quotas so money/BOFU pages are prioritized over informational blogs.
+   - `crawl_url_diagnostics()` must extract live SXO/Conversion signals (`has_above_fold_cta`, `cta_count`, `has_whatsapp_or_chat`, `has_booking_form`, `has_pricing_info`, `has_trust_signals`, `has_commercial_schema`).
+   - Detect high-traffic BOFU/commercial pages with `0` Key Events (`P1 [CRO/SXO]` when `curr_sessions >= 30`, `P2 [CRO/SXO]` when `curr_sessions >= 15` or Group `D`) and verify exact conversion blockers (`[Đã xác minh]`) before suggesting fixes.
+   - `evaluate_fixed_tasks_report()` must track `url_key_events` alongside clicks/sessions so conversion improvements are measured on `done` tasks.
 
 # Sync Now & URL Normalization Rules
 
@@ -56,3 +61,5 @@ Whenever modifying `SWA_Blog` or Tab 10 (`10. Tạo Blog AI`):
 5. **Blog Content Quality, SEO Analysis & Outlines Standard**:
    - Follow `.agents/skills/seo-brief-analyzer/SKILL.md` for Step 1 ("Phân tích SEO & Dàn ý"): filter non-competitor SERP domains, classify into the 6 blog types (prioritizing Destination Guide rules for `destination_guide`), analyze Search Intent & SERP Format, separate Topic/Depth/Quality gaps, define concrete Information Gain & E-E-A-T signals, enforce Website Relevance & real Internal Link planning, and produce structured per-section `winning_outline` items in Vietnamese (headings/keywords in English).
    - Follow `.agents/skills/blog-content-writer/SKILL.md` (Who/How/Why test, natural keyword usage without forced `%` density, no word-padding, Cross-Page Fact Consistency, eco-friendly rules) and `.agents/skills/blog-outlines/SKILL.md` (classify Focus Keyword into the matching blog type outline before drafting).
+6. **Anti-AI Writing Standard (Wikipedia `WP:AISIGNS`)**:
+   - All blog/content prompts (`SWA_Blog`, `SWA_Content`) must explicitly forbid Wikipedia `WP:AISIGNS` tells: inflated symbolism (`testament`, `pivotal`, `rich cultural heritage`, `enduring legacy`), AI buzzwords (`delve`, `intricate`, `tapestry`, `underscore`, `landscape`, `foster`, `vibrant`, `bustling`, `nestled`), trailing `-ing` participial tack-ons (`...thereby highlighting...`), negative parallelisms (`It's not just X; it's Y`), mechanical Rule-of-Three triplets, formulaic throat-clearing, and `—`/`–` dashes.

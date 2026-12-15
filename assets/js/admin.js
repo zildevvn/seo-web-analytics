@@ -12,6 +12,7 @@
 	let activeIntent = 'ALL';
 	let activePriority = 'ALL';
 	let activeActionStatus = 'ALL';
+	let activeActionCroOnly = false;
 
 	const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 	const escHtml = (str) => String(str ?? '')
@@ -626,10 +627,16 @@
 		$('#swa-post-fix-card').show();
 	};
 
+	const isCroAction = (a) => {
+		const txt = `${a.title || ''} ${a.solution || ''} ${a.expected_kpi || ''}`.toLowerCase();
+		return txt.includes('[cro/sxo]') || txt.includes('chuyển đổi') || txt.includes('bofu') || txt.includes('above the fold') || txt.includes('above-the-fold') || txt.includes('whatsapp');
+	};
+
 	const renderActionsTable = () => {
 		const filtered = cachedActions.filter((a) => {
 			if (activePriority !== 'ALL' && a.priority !== activePriority) return false;
 			if (activeActionStatus !== 'ALL' && a.status !== activeActionStatus) return false;
+			if (activeActionCroOnly && !isCroAction(a)) return false;
 			return true;
 		});
 
@@ -642,7 +649,7 @@
 		const rows = filtered.map((a) => {
 			const base = a.baseline || {};
 			const curr = a.current_snap || {};
-			const isQueryTask = Boolean((a.target_query || '').trim()) || base.scope === 'query';
+			const isQueryTask = base.scope === 'query' || (base.scope !== 'url' && Boolean((a.target_query || '').trim()) && !(a.title || '').includes('[CRO/SXO]') && !(a.title || '').includes('[Internal Link]'));
 			const isTodo = a.status === 'todo';
 
 			const fmtVal = (v, isNum = true) => {
@@ -729,11 +736,15 @@
 				return `<div style="font-size:11.5px;color:#475569;margin-top:3px;"><strong>Nguyên nhân:</strong> ${escHtml(rawCause)}</div>`;
 			};
 
+			const croBadge = isCroAction(a)
+				? '<span class="swa-pill swa-status-ok" style="font-size:10px;padding:1px 6px;margin-right:5px;vertical-align:middle;">CRO/SXO</span>'
+				: '';
+
 			return `
 				<tr>
 					<td><span class="swa-prio-badge swa-prio--${a.priority}">${a.priority}</span></td>
 					<td>
-						<strong>${a.title}</strong>
+						${croBadge}<strong>${a.title}</strong>
 						${formatCauseHtml(a.cause)}
 						${a.solution ? `<div style="font-size:11.5px;color:#0f172a;margin-top:3px;"><strong>Giải pháp:</strong> ${escHtml(a.solution)}</div>` : ''}
 						${a.evidence ? `<div style="font-size:11px;color:#64748b;margin-top:2px;"><strong>Dữ liệu:</strong> ${escHtml(a.evidence)}</div>` : ''}
@@ -1531,6 +1542,12 @@
 
 	$('#swa-action-status-filter').on('change', function () {
 		activeActionStatus = $(this).val() || 'ALL';
+		renderActionsTable();
+	});
+
+	$('#swa-action-cro-filter').on('click', function () {
+		activeActionCroOnly = !activeActionCroOnly;
+		$(this).toggleClass('is-active', activeActionCroOnly).attr('data-cro-only', activeActionCroOnly ? '1' : '0');
 		renderActionsTable();
 	});
 
@@ -2536,6 +2553,16 @@
 					<div style="margin-top:8px;"><strong>H1 hiện tại (${(d.h1 || []).length}):</strong> ${(d.h1 || []).length ? escHtml(d.h1.join(' | ')) : '<em>Trống</em>'}</div>
 					<div style="margin-top:4px;"><strong>H2 hiện tại (${(d.h2 || []).length}):</strong> ${(d.h2 || []).length ? escHtml(d.h2.slice(0, 8).join(' · ')) : '<em>Trống</em>'}</div>
 					${(d.h3 || []).length ? `<div style="margin-top:4px;"><strong>H3 hiện tại (${d.h3.length}):</strong> ${escHtml(d.h3.slice(0, 8).join(' · '))}</div>` : ''}
+					${d.cro_audit ? `
+						<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--swa-color-border);display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+							<strong>SXO &amp; Chuyển đổi:</strong>
+							<span>CTA Above-fold: ${yn(d.cro_audit.has_above_fold_cta)}</span>
+							<span>Chat/WhatsApp: ${yn(d.cro_audit.has_whatsapp_or_chat)}</span>
+							<span>Form đặt: ${yn(d.cro_audit.has_booking_form)}</span>
+							<span>Giá minh bạch: ${yn(d.cro_audit.has_pricing_info)}</span>
+							<span>Trust/Review: ${yn(d.cro_audit.has_trust_signals)}</span>
+						</div>
+					` : ''}
 				</div>
 			`;
 
@@ -2588,6 +2615,7 @@
 						<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-sec-html" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
 					</div>
 					<textarea id="swa-top10-sec-html" rows="7" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:11.5px;padding:8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;">${escHtml(ai.deep_section_html || '')}</textarea>
+					${(ai.cro_tips || []).length ? `<div style="margin-top:8px;padding:7px 10px;background:#ecfdf5;border-left:3px solid #10b981;font-size:12px;"><strong>Gợi ý tăng chuyển đổi (CRO/SXO):</strong><ul style="margin:4px 0 0 18px;">${ai.cro_tips.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul></div>` : ''}
 					${(ai.internal_link_tips || []).length ? `<div style="margin-top:8px;font-size:12px;"><strong>Lưu ý đặt Internal Link:</strong><ul style="margin:4px 0 0 18px;">${ai.internal_link_tips.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul></div>` : ''}
 				</div>
 			` : `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>Nhập Google Gemini API Key trong Settings để AI viết sẵn dàn ý H2/H3 &amp; đoạn Section chuyên sâu.</em></div>`;

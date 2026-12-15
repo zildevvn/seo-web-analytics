@@ -505,9 +505,11 @@ class SWA_Sync
 
 		$transactional_terms = array(
 			'book',
+			'book now',
 			'booking',
 			'buy',
 			'price',
+			'pricing',
 			'cost',
 			'ticket',
 			'tickets',
@@ -517,12 +519,24 @@ class SWA_Sync
 			'reserve',
 			'deal',
 			'discount',
+			'quote',
+			'contact',
+			'whatsapp',
+			'zalo',
+			'voucher',
+			'combo',
 			'đặt',
+			'đặt tour',
+			'đặt vé',
+			'đặt chỗ',
 			'mua',
 			'giá',
 			'vé',
 			'thuê',
 			'bảng giá',
+			'báo giá',
+			'tư vấn',
+			'liên hệ',
 			'khuyến mãi',
 		);
 		foreach ($transactional_terms as $term) {
@@ -540,7 +554,9 @@ class SWA_Sync
 			'vs',
 			'private',
 			'package',
+			'packages',
 			'itinerary',
+			'schedule',
 			'tour',
 			'tours',
 			'charter',
@@ -550,6 +566,9 @@ class SWA_Sync
 			'đánh giá',
 			'riêng tư',
 			'trọn gói',
+			'lịch trình',
+			'tour riêng',
+			'xe đưa đón',
 		);
 		foreach ($commercial_terms as $term) {
 			if (preg_match('/\b' . preg_quote($term, '/') . '\b/u', $q)) {
@@ -597,6 +616,49 @@ class SWA_Sync
 	}
 
 	/**
+	 * Check whether a URL path or label represents a BOFU / money page.
+	 */
+	public static function is_bofu_url(string $path, string $label = ''): bool
+	{
+		$norm_path = self::normalize_path($path);
+		if (preg_match('#^/(blog|news|tin-tuc|cam-nang|guides?|articles?)/#i', $norm_path)) {
+			return false;
+		}
+		$hay = mb_strtolower($norm_path . ' ' . $label);
+		return (bool) preg_match(
+			'/(tour|tours|package|packages|price|pricing|booking|book|rental|rent|charter|service|services|transfer|ticket|tickets|combo|voucher|dat-tour|bang-gia|thue-xe|dich-vu|ve-)/i',
+			$hay
+		);
+	}
+
+	/**
+	 * Calculate conversion potential score for a landing page so BOFU/money pages rank first in Tab 04.
+	 */
+	public static function calculate_conversion_potential(array $row, array $url_queries = array()): float
+	{
+		$sessions   = (int) ($row['curr_sessions'] ?? 0);
+		$clicks     = (int) ($row['curr_clicks'] ?? 0);
+		$key_events = (int) ($row['curr_key_events'] ?? 0);
+		$path       = self::normalize_path((string) ($row['path'] ?? $row['url'] ?? '/'));
+		$label      = (string) ($row['label'] ?? '');
+
+		$comm_score = 0.0;
+		foreach ($url_queries as $uq) {
+			$intent = (string) ($uq['intent'] ?? 'informational');
+			if ('transactional' === $intent) {
+				$comm_score += 3.0;
+			} elseif ('commercial' === $intent) {
+				$comm_score += 2.2;
+			}
+		}
+
+		$bofu_mult = self::is_bofu_url($path, $label) ? 1.5 : 1.0;
+		$zero_conv_boost = ($sessions >= 15 && 0 === $key_events && ($comm_score > 0 || $bofu_mult > 1.0)) ? 25.0 : 0.0;
+
+		return round(($sessions * 1.2 + $clicks + $comm_score * 5.0 + $key_events * 8.0) * $bofu_mult + $zero_conv_boost, 2);
+	}
+
+	/**
 	 * Calculate smart priority score based on Search Intent, Impressions, and Position proximity.
 	 */
 	public static function calculate_priority_score(string $intent, int $impressions, float $position): float
@@ -634,7 +696,8 @@ class SWA_Sync
 			$k = md5(strtolower($ex['priority'] . '|' . $norm_u . '|' . trim((string) $ex['target_query'])));
 			$existing_map[$k] = $ex;
 			if ('' !== $norm_u) {
-				$uk = md5(strtolower($ex['priority'] . '|' . $norm_u));
+				$is_cro_ex = false !== mb_strpos((string) ($ex['title'] ?? ''), '[CRO/SXO]');
+				$uk = md5(strtolower(($is_cro_ex ? 'cro|' : '') . $ex['priority'] . '|' . $norm_u));
 				if (!isset($existing_url_map[$uk])) {
 					$existing_url_map[$uk] = $ex;
 				}
@@ -665,6 +728,21 @@ class SWA_Sync
 
 		usort($queries, static fn($a, $b) => $b['priority_score'] <=> $a['priority_score']);
 
+		// Prioritize BOFU / high-conversion-potential landing pages before allocating P1-P4 quotas.
+		usort(
+			$links,
+			static function ($a, $b) use ($queries_by_path) {
+				$pa = self::normalize_path((string) ($a['path'] ?? $a['url'] ?? '/'));
+				$pb = self::normalize_path((string) ($b['path'] ?? $b['url'] ?? '/'));
+				$sa = self::calculate_conversion_potential($a, $queries_by_path[$pa] ?? array());
+				$sb = self::calculate_conversion_potential($b, $queries_by_path[$pb] ?? array());
+				if ($sb !== $sa) {
+					return $sb <=> $sa;
+				}
+				return ((int) ($b['curr_sessions'] ?? 0)) <=> ((int) ($a['curr_sessions'] ?? 0));
+			}
+		);
+
 		if (function_exists('set_time_limit')) {
 			@set_time_limit(120);
 		}
@@ -674,7 +752,8 @@ class SWA_Sync
 		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls): bool {
 			$norm_u = !empty($task['target_url']) ? self::normalize_path($task['target_url']) : '';
 			$key = md5(strtolower($task['priority'] . '|' . $norm_u . '|' . trim((string) ($task['target_query'] ?? ''))));
-			$ukey = '' !== $norm_u ? md5(strtolower($task['priority'] . '|' . $norm_u)) : '';
+			$is_cro_tk = false !== mb_strpos((string) ($task['title'] ?? ''), '[CRO/SXO]');
+			$ukey = '' !== $norm_u ? md5(strtolower(($is_cro_tk ? 'cro|' : '') . $task['priority'] . '|' . $norm_u)) : '';
 
 			$ex = $existing_map[$key] ?? (($match_by_url && '' !== $ukey && isset($existing_url_map[$ukey])) ? $existing_url_map[$ukey] : null);
 
@@ -710,6 +789,7 @@ class SWA_Sync
 
 		$counts = array(
 			'p1_declining' => 0,
+			'p1_bofu_conv' => 0,
 			'p2_ctr' => 0,
 			'p2_conv' => 0,
 			'p2_page2' => 0,
@@ -835,40 +915,100 @@ class SWA_Sync
 				) {
 					$counts['p2_ctr']++;
 				}
-			} elseif ('D' === $cls['code'] && $counts['p2_conv'] < 4) {
-				$has_comm = false;
-				foreach ($url_queries as $uq) {
-					if (in_array($uq['intent'], array('transactional', 'commercial'), true)) {
-						$has_comm = true;
-						break;
-					}
-				}
-				$conv_solution = $has_comm
-					? 'Trang đang đón đúng khách có nhu cầu đặt/mua nhưng thiếu điểm chốt: đưa bảng giá tóm tắt, nút Đặt Tour & nút Chat WhatsApp nổi lên ngay màn hình đầu tiên (Above the fold), rút gọn đoạn mở bài xuống dưới 3 dòng.'
-					: 'Trang đang đón khách tìm hiểu thông tin (Informational) nên thoát nhanh: chèn ngay khối "Tour gợi ý liên quan" + nút tư vấn WhatsApp ở sau đoạn 1 và giữa bài để dẫn khách sang trang đặt dịch vụ.';
+			}
 
-				if (
-					$add_action(
-						array(
-							'site_id' => (int) $row['site_id'],
-							'priority' => 'P2',
-							'title' => 'Landing page có traffic nhưng chuyển đổi/tương tác kém: ' . $row['path'],
-							'evidence' => "Org. Sessions: {$sessions}, Engagement Rate: {$eng_rate}%, Key Events: {$key_events}.",
-							'target_url' => $row['url'],
-							'target_query' => '',
-							'cause' => $has_comm
-								? 'Khách có ý định mua nhưng thiếu bảng giá/CTA rõ ràng ở đầu trang.'
-								: 'Khách tìm thông tin đọc xong rồi thoát vì thiếu khối điều hướng sang tour/dịch vụ liên quan.',
-							'solution' => $conv_solution,
-							'expected_kpi' => 'Nâng Engagement Rate >= 45% và phát sinh Key Events từ trang này.',
-							'measurement_method' => 'Theo dõi Engagement Rate, Avg. Time & sự kiện WhatsApp/Form trên Tab 06 sau 14–28 ngày.',
-							'baseline_json' => $baseline,
-						)
-					)
-				) {
-					$counts['p2_conv']++;
+			// Conversion-First SXO/CRO Audit (runs independently of Group B CTR check so BOFU pages with low CTR + 0 conversions are still caught).
+			$has_comm     = false;
+			$comm_terms_q = array();
+			foreach ($url_queries as $uq) {
+				if (in_array($uq['intent'], array('transactional', 'commercial'), true)) {
+					$has_comm       = true;
+					$comm_terms_q[] = $uq['query'];
 				}
 			}
+			$is_bofu_page = self::is_bofu_url($link_path, (string) ($row['label'] ?? ''));
+			$is_utility   = (bool) preg_match('#^/(contact|lien-he|about|gioi-thieu|privacy|chinh-sach|terms|dieu-khoan|cart|checkout|my-account)/?$#i', $link_path);
+
+			$is_p1_bofu_zero = !$is_utility && $counts['p1_bofu_conv'] < 3 && $sessions >= 30 && 0 === $key_events && ($has_comm || $is_bofu_page);
+			$is_p2_conv_gap  = !$is_p1_bofu_zero && !$is_utility && $counts['p2_conv'] < 4 && ('D' === $cls['code'] || ($sessions >= 15 && 0 === $key_events && ($has_comm || $is_bofu_page)));
+
+			if ($is_p1_bofu_zero || $is_p2_conv_gap) {
+					if (!isset($crawl_cache[$link_path]) && !empty($row['url'])) {
+						$crawl_cache[$link_path] = self::crawl_url_diagnostics((string) $row['url'], (string) ($row['primary_keyword'] ?? ''));
+					}
+					$cro_crawl = $crawl_cache[$link_path] ?? array();
+					$cro_gaps  = array();
+					$cro_fixes = array();
+
+					if (empty($cro_crawl['has_above_fold_cta'])) {
+						$cro_gaps[]  = 'Thiếu CTA/Đặt dịch vụ ở màn hình đầu tiên (Above-the-fold)';
+						$cro_fixes[] = 'Đưa nút CTA chính (Đặt Tour / Nhận Báo Giá) + tóm tắt giá/ưu đãi lên ngay màn hình đầu tiên, rút gọn mở bài <= 3 dòng';
+					}
+					if (empty($cro_crawl['has_whatsapp_or_chat']) && empty($cro_crawl['has_booking_form'])) {
+						$cro_gaps[]  = 'Không thấy Form đặt dịch vụ hoặc nút Chat nhanh (WhatsApp/Zalo/Tel)';
+						$cro_fixes[] = 'Chèn nút Chat WhatsApp/Zalo nổi (sticky trên mobile) và Form hỏi tour/báo giá 3 trường ngay sau phần tổng quan';
+					}
+					if (($has_comm || $is_bofu_page) && empty($cro_crawl['has_pricing_info'])) {
+						$cro_gaps[]  = 'Thiếu bảng giá/khoảng giá minh bạch cho khách sẵn sàng mua';
+						$cro_fixes[] = 'Bổ sung khối Bảng giá rõ ràng (giá từ..., bao gồm/không bao gồm, chính sách hủy miễn phí)';
+					}
+					if (empty($cro_crawl['has_trust_signals'])) {
+						$cro_gaps[]  = 'Thiếu tín hiệu tin cậy (Review/Rating/Cam kết hoàn tiền)';
+						$cro_fixes[] = 'Thêm thanh Trust Bar (TripAdvisor/Google Review, số khách đã phục vụ, cam kết hỗ trợ 24/7)';
+					}
+
+					$gap_note = !empty($cro_gaps)
+						? ' Điểm nghẽn CRO/SXO: ' . implode('; ', $cro_gaps) . '.'
+						: '';
+					$comm_note = !empty($comm_terms_q)
+						? ' Query chuyển đổi cao: ' . implode(', ', array_slice($comm_terms_q, 0, 3)) . '.'
+						: '';
+
+					if (!empty($cro_fixes)) {
+						$conv_solution = implode('. ', $cro_fixes) . '.';
+					} elseif ($has_comm || $is_bofu_page) {
+						$conv_solution = 'Trang đang đón đúng khách có nhu cầu đặt/mua nhưng thiếu điểm chốt: đưa bảng giá tóm tắt, nút Đặt Tour & nút Chat WhatsApp nổi lên ngay màn hình đầu tiên (Above the fold), rút gọn đoạn mở bài dưới 3 dòng.';
+					} else {
+						$conv_solution = 'Trang đang đón khách tìm hiểu thông tin (Informational) nên thoát nhanh: chèn ngay khối "Tour gợi ý liên quan" + nút tư vấn WhatsApp ở sau đoạn 1 và giữa bài để dẫn khách sang trang đặt dịch vụ.';
+					}
+
+					$conv_prio  = $is_p1_bofu_zero ? 'P1' : 'P2';
+					$conv_title = $is_p1_bofu_zero
+						? '[CRO/SXO] Trang BOFU nhiều traffic nhưng 0 chuyển đổi: ' . $row['path']
+						: '[CRO/SXO] Tối ưu chuyển đổi & SXO cho trang: ' . $row['path'];
+					$conv_cause = !empty($cro_gaps)
+						? implode('; ', $cro_gaps) . '.'
+						: (($has_comm || $is_bofu_page)
+							? 'Khách có ý định mua nhưng thiếu bảng giá/CTA rõ ràng ở đầu trang.'
+							: 'Khách tìm thông tin đọc xong rồi thoát vì thiếu khối điều hướng sang tour/dịch vụ liên quan.');
+
+					if (
+						$add_action(
+							array(
+								'site_id' => (int) $row['site_id'],
+								'priority' => $conv_prio,
+								'title' => $conv_title,
+								'evidence' => "Org. Sessions: {$sessions}, Engagement Rate: {$eng_rate}%, Key Events: {$key_events}.{$comm_note}{$gap_note}",
+								'target_url' => $row['url'],
+								'target_query' => implode(', ', array_slice($comm_terms_q, 0, 2)),
+								'cause' => $conv_cause,
+								'solution' => $conv_solution,
+								'expected_kpi' => $is_p1_bofu_zero
+									? 'Phát sinh Key Events (WhatsApp/Form/Booking) >= 2% số phiên và nâng Engagement Rate >= 50%.'
+									: 'Nâng Engagement Rate >= 45% và phát sinh Key Events từ trang này.',
+								'measurement_method' => 'Theo dõi Key Events, Engagement Rate & sự kiện WhatsApp/Form trên Tab 04 & Tab 06 sau 14–28 ngày.',
+								'baseline_json' => $baseline,
+							),
+							true
+						)
+					) {
+						if ($is_p1_bofu_zero) {
+							$counts['p1_bofu_conv']++;
+						} else {
+							$counts['p2_conv']++;
+						}
+					}
+				}
 
 			// P3: Traffic Growth (Nhóm A) - Mở rộng Topic Cluster.
 			if ('A' === $cls['code'] && $counts['p3_growth'] < 3) {
@@ -1619,7 +1759,7 @@ class SWA_Sync
 			$target_query = trim( (string) ( $tk['target_query'] ?? '' ) );
 			$norm_p       = '' !== $target_url ? self::normalize_path( $target_url ) : '';
 			$lp           = '' !== $norm_p ? ( $lp_by_path[ $norm_p ] ?? null ) : null;
-			$is_q_task    = '' !== $target_query && false === mb_strpos( (string) $tk['title'], '[Internal Link]' );
+			$is_q_task    = '' !== $target_query && 'url' !== ( $base['scope'] ?? '' ) && false === mb_strpos( (string) $tk['title'], '[Internal Link]' ) && false === mb_strpos( (string) $tk['title'], '[CRO/SXO]' );
 
 			$completed_ts = ! empty( $tk['completed_at'] ) ? strtotime( (string) $tk['completed_at'] ) : strtotime( (string) ( $tk['updated_at'] ?? 'now' ) );
 			$days_since   = max( 0, (int) floor( ( time() - $completed_ts ) / DAY_IN_SECONDS ) );
@@ -1649,18 +1789,22 @@ class SWA_Sync
 					$verdict = 'declined';
 				}
 			} elseif ( $lp ) {
-				$b_clk = (int) ( $base['url_clicks'] ?? $base['clicks'] ?? 0 );
-				$b_ses = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
-				$b_pos = (float) ( $base['url_position'] ?? $base['position'] ?? 0 );
+				$b_clk  = (int) ( $base['url_clicks'] ?? $base['clicks'] ?? 0 );
+				$b_ses  = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
+				$b_pos  = (float) ( $base['url_position'] ?? $base['position'] ?? 0 );
+				$b_conv = (int) ( $base['url_key_events'] ?? 0 );
 
-				$a_clk = (int) $lp['curr_clicks'];
-				$a_ses = (int) $lp['curr_sessions'];
-				$a_pos = round( (float) $lp['curr_position'], 1 );
+				$a_clk  = (int) $lp['curr_clicks'];
+				$a_ses  = (int) $lp['curr_sessions'];
+				$a_pos  = round( (float) $lp['curr_position'], 1 );
+				$a_conv = (int) ( $lp['curr_key_events'] ?? 0 );
 
-				$summary_str = "URL Clicks: {$b_clk} → {$a_clk} | Org. Sessions: {$b_ses} → {$a_ses}";
-				if ( $a_clk > $b_clk || $a_ses > $b_ses || ( $b_pos > 0 && $a_pos > 0 && $a_pos <= $b_pos - 1.0 ) ) {
+				$is_cro_task = false !== mb_strpos( (string) $tk['title'], '[CRO/SXO]' ) || false !== mb_strpos( (string) $tk['title'], 'chuyển đổi' );
+				$conv_part   = ( $is_cro_task || $b_conv > 0 || $a_conv > 0 ) ? " | Conv: {$b_conv} → {$a_conv}" : '';
+				$summary_str = "URL Clicks: {$b_clk} → {$a_clk} | Org. Sessions: {$b_ses} → {$a_ses}{$conv_part}";
+				if ( $a_conv > $b_conv || $a_clk > $b_clk || $a_ses > $b_ses || ( $b_pos > 0 && $a_pos > 0 && $a_pos <= $b_pos - 1.0 ) ) {
 					$verdict = 'improved';
-				} elseif ( ( $a_clk < $b_clk && $a_ses < $b_ses ) || ( $days_since >= 14 && $a_clk <= $b_clk && $a_ses <= $b_ses ) ) {
+				} elseif ( ( $a_clk < $b_clk && $a_ses < $b_ses && $a_conv <= $b_conv ) || ( $days_since >= 14 && $a_clk <= $b_clk && $a_ses <= $b_ses && $a_conv <= $b_conv ) ) {
 					$verdict = 'declined';
 				}
 			}
@@ -1735,7 +1879,7 @@ class SWA_Sync
 		$key_ev   = (int) ( $lp['curr_key_events'] ?? 0 );
 		$km       = '' !== $target_q ? self::evaluate_keyword_mapping( $target_q, $url, $links_by_path ) : null;
 
-		$cache_key = 'swa_rc_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw );
+		$cache_key = 'swa_rc3_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
 		$cached_rc = get_transient( $cache_key );
 		if ( is_string( $cached_rc ) && '' !== $cached_rc ) {
 			return $cached_rc;
@@ -1745,12 +1889,12 @@ class SWA_Sync
 		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
 		if ( '' !== $gemini_key && $gemini_calls < 8 ) {
 			++$gemini_calls;
-			$prompt = "You are a strict, evidence-based Technical & Content SEO Auditor.\n"
+			$prompt = "You are a strict, evidence-based Technical, Content & SXO/Conversion SEO Auditor.\n"
 				. "TASK: Analyze the issue below and return a 4-part diagnosis in VIETNAMESE.\n"
 				. "CRITICAL RULES:\n"
 				. "- NEVER present an unverified SEO hypothesis as a verified root cause.\n"
-				. "- Only label `root_cause` with `[Đã xác minh]` if the provided GSC, GA4, WordPress Focus Keyword, or HTML Crawl data DIRECTLY proves it (e.g., HTTP 404/5xx, noindex, canonical mismatch, Title > 62 chars, missing Meta Description, missing Focus KW in Title/H1, Keyword Mapping mismatch).\n"
-				. "- If the crawled technical & on-page signals look normal or data is insufficient (e.g., SERP competitor strength or backlinks not crawled), you MUST label `root_cause` as `Chưa xác định nguyên nhân (Giả thuyết: ...)` and state what to check next.\n\n"
+				. "- Only label `root_cause` with `[Đã xác minh]` if the provided GSC, GA4, WordPress Focus Keyword, or HTML/SXO Crawl data DIRECTLY proves it (e.g., HTTP 404/5xx, noindex, canonical mismatch, Title > 62 chars, missing Meta Description, missing Focus KW in Title/H1, Keyword Mapping mismatch, or verified SXO/CRO gaps such as `has_above_fold_cta=false`, `has_booking_form=false` & `has_whatsapp_or_chat=false`, `has_pricing_info=false`, `has_trust_signals=false`).\n"
+				. "- If the crawled technical, on-page & CRO signals look normal or data is insufficient (e.g., SERP competitor strength or backlinks not crawled), you MUST label `root_cause` as `Chưa xác định nguyên nhân (Giả thuyết: ...)` and state what to check next.\n\n"
 				. 'Issue Title: ' . ( $task['title'] ?? '' ) . "\n"
 				. "URL: {$url}\n"
 				. 'Focus Keyword (WP-Admin): ' . ( '' !== $focus_kw ? $focus_kw : 'Chưa có trong WP-Admin' ) . "\n"
@@ -1802,7 +1946,14 @@ class SWA_Sync
 			$verified_causes[] = "HTTP Status lỗi ({$crawl['http_status']})";
 		}
 		if ( ! empty( $crawl['noindex'] ) ) {
-			$verified_causes[] = 'Trang đang gắn thẻ NOINDEX';
+			$src_parts = array();
+			if ( ! empty( $crawl['meta_robots'] ) && false !== strpos( $crawl['meta_robots'], 'noindex' ) ) {
+				$src_parts[] = 'meta robots="' . $crawl['meta_robots'] . '"';
+			}
+			if ( ! empty( $crawl['x_robots'] ) && false !== strpos( $crawl['x_robots'], 'noindex' ) ) {
+				$src_parts[] = 'X-Robots-Tag="' . $crawl['x_robots'] . '"';
+			}
+			$verified_causes[] = 'Trang đang bị chặn index (' . ( ! empty( $src_parts ) ? implode( ', ', $src_parts ) : 'noindex' ) . ')';
 		}
 		if ( false === $crawl['canonical_ok'] ) {
 			$verified_causes[] = 'Thiếu hoặc lệch thẻ Canonical';
@@ -1829,10 +1980,32 @@ class SWA_Sync
 				: ( empty( $crawl['has_faq_schema'] ) ? 'Thiếu FAQPage Schema JSON-LD' : 'Thiếu mục FAQ hiển thị (H2/H3) trên trang' );
 		}
 
+		$is_cro_context = ( false !== mb_strpos( (string) ( $task['title'] ?? '' ), '[CRO/SXO]' ) )
+			|| ( false !== mb_strpos( (string) ( $task['title'] ?? '' ), 'chuyển đổi' ) )
+			|| ( $sessions >= 15 && 0 === $key_ev );
+		if ( $is_cro_context && $crawl['http_status'] > 0 && $crawl['http_status'] < 400 ) {
+			if ( empty( $crawl['has_above_fold_cta'] ) ) {
+				$verified_causes[] = 'Thiếu nút CTA / Đặt dịch vụ ở màn hình đầu tiên (Above-the-fold)';
+			}
+			if ( empty( $crawl['has_whatsapp_or_chat'] ) && empty( $crawl['has_booking_form'] ) ) {
+				$verified_causes[] = 'Không phát hiện Form đặt dịch vụ hoặc nút Chat nhanh (WhatsApp/Zalo/Tel)';
+			}
+			if ( empty( $crawl['has_pricing_info'] ) && ( self::is_bofu_url( $norm_p ) || '' !== $target_q ) ) {
+				$verified_causes[] = 'Thiếu thông tin giá/khoảng giá minh bạch trên trang';
+			}
+			if ( empty( $crawl['has_trust_signals'] ) ) {
+				$verified_causes[] = 'Thiếu tín hiệu tin cậy (Review/Rating/Cam kết hoàn tiền)';
+			}
+		}
+
 		$finding = (string) ( $task['title'] ?? 'Vấn đề hiệu suất SEO' );
 		$faq_ev  = empty( $crawl['missing_faq'] ) ? 'FAQ OK' : 'Thiếu FAQ/Schema';
+		$cro_ev  = ' | CRO: CTA=' . ( ! empty( $crawl['has_above_fold_cta'] ) ? 'Above-fold OK' : 'Thiếu Above-fold' )
+			. ', Chat/Form=' . ( ( ! empty( $crawl['has_whatsapp_or_chat'] ) || ! empty( $crawl['has_booking_form'] ) ) ? 'Có' : 'Thiếu' )
+			. ', Giá=' . ( ! empty( $crawl['has_pricing_info'] ) ? 'Có' : 'Thiếu' )
+			. ', Trust=' . ( ! empty( $crawl['has_trust_signals'] ) ? 'Có' : 'Thiếu' );
 		$yr_ev   = ! empty( $crawl['is_outdated_year'] ) ? ', Năm cũ: ' . implode( ',', (array) ( $crawl['outdated_years'] ?? array() ) ) : '';
-		$ev_str  = "GSC: {$impr} impr, {$clicks} clicks (CTR {$ctr}%, Pos {$pos}) | GA4: {$sessions} sess, {$key_ev} conv | Crawl: HTTP {$crawl['http_status']}, Title {$crawl['title_len']} ký tự, Meta {$crawl['meta_len']} ký tự, {$crawl['word_count']} từ, {$faq_ev}{$yr_ev}.";
+		$ev_str  = "GSC: {$impr} impr, {$clicks} clicks (CTR {$ctr}%, Pos {$pos}) | GA4: {$sessions} sess, {$key_ev} conv | Crawl: HTTP {$crawl['http_status']}, Title {$crawl['title_len']} ký tự, Meta {$crawl['meta_len']} ký tự, {$crawl['word_count']} từ, {$faq_ev}{$yr_ev}{$cro_ev}.";
 		if ( ! empty( $verified_causes ) ) {
 			$rc_str   = '[Đã xác minh] ' . implode( '; ', $verified_causes ) . '.';
 			$next_str = 'Khắc phục các điểm đã xác minh ở trên rồi bấm Sync Now để kiểm chứng lại.';
@@ -1865,6 +2038,8 @@ class SWA_Sync
 			return array(
 				'http_status'      => 0,
 				'noindex'          => false,
+				'meta_robots'      => '',
+				'x_robots'         => '',
 				'canonical_ok'     => false,
 				'title_len'        => 0,
 				'meta_len'         => 0,
@@ -1875,29 +2050,60 @@ class SWA_Sync
 				'kw_in_h1'         => false,
 				'outdated_years'   => array(),
 				'is_outdated_year' => false,
-				'has_faq_schema'   => false,
-				'has_faq_section'  => false,
-				'missing_faq'      => false,
+				'has_faq_schema'       => false,
+				'has_faq_section'      => false,
+				'missing_faq'          => false,
+				'cta_count'            => 0,
+				'has_above_fold_cta'   => false,
+				'has_whatsapp_or_chat' => false,
+				'has_booking_form'     => false,
+				'has_pricing_info'     => false,
+				'has_trust_signals'    => false,
+				'has_commercial_schema'=> false,
 			);
 		}
 
-		$status   = (int) wp_remote_retrieve_response_code( $resp );
-		$x_robots = strtolower( (string) wp_remote_retrieve_header( $resp, 'x-robots-tag' ) );
-		$html     = (string) wp_remote_retrieve_body( $resp );
+		$status       = (int) wp_remote_retrieve_response_code( $resp );
+		$x_robots_raw = wp_remote_retrieve_header( $resp, 'x-robots-tag' );
+		$x_robots     = strtolower( trim( is_array( $x_robots_raw ) ? implode( ', ', $x_robots_raw ) : (string) $x_robots_raw ) );
+		$html         = (string) wp_remote_retrieve_body( $resp );
+
+		$head_html = $html;
+		if ( preg_match( '/<head\b[^>]*>(.*?)<\/head>/is', $html, $hm ) ) {
+			$head_html = $hm[1];
+		}
+		$head_html = (string) preg_replace( '/<!--.*?-->/s', '', $head_html );
 
 		$title = '';
-		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
+		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $head_html, $tm ) ) {
 			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
 		}
 		$meta_desc = '';
-		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm ) ) {
+		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $head_html, $mm )
+			|| preg_match( '/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']description["\']/is', $head_html, $mm ) ) {
 			$meta_desc = trim( html_entity_decode( $mm[1], ENT_QUOTES, 'UTF-8' ) );
 		}
 		$meta_robots = '';
-		if ( preg_match( '/<meta[^>]+name=["\']robots["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $rm ) ) {
+		if ( preg_match( '/<meta[^>]+name=["\']robots["\'][^>]+content=["\']([^"\']*)["\']/is', $head_html, $rm )
+			|| preg_match( '/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']robots["\']/is', $head_html, $rm ) ) {
 			$meta_robots = strtolower( trim( $rm[1] ) );
 		}
-		$noindex = ( false !== strpos( $meta_robots, 'noindex' ) || false !== strpos( $x_robots, 'noindex' ) );
+
+		// Ignore X-Robots-Tag directives scoped strictly to non-Google bots (e.g. "bingbot: noindex").
+		$x_noindex = false;
+		if ( '' !== $x_robots && false !== strpos( $x_robots, 'noindex' ) ) {
+			foreach ( explode( ',', $x_robots ) as $x_part ) {
+				$x_part = trim( $x_part );
+				if ( false === strpos( $x_part, 'noindex' ) ) {
+					continue;
+				}
+				if ( false === strpos( $x_part, ':' ) || 0 === strpos( $x_part, 'googlebot:' ) || 0 === strpos( $x_part, 'all:' ) ) {
+					$x_noindex = true;
+					break;
+				}
+			}
+		}
+		$noindex = ( ( '' !== $meta_robots && false !== strpos( $meta_robots, 'noindex' ) ) || $x_noindex );
 
 		$canonical_ok = false;
 		if ( preg_match( '/<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']/is', $html, $cm ) ) {
@@ -1937,22 +2143,82 @@ class SWA_Sync
 		$kw_in_title = '' !== $kw_low && false !== mb_strpos( mb_strtolower( $title ), $kw_low );
 		$kw_in_h1    = '' !== $kw_low && false !== mb_strpos( mb_strtolower( $h1_txt ), $kw_low );
 
+		// SXO & Conversion readiness signals (from claude-seo seo-sxo & seo-flow Win-stage).
+		$cro = self::extract_cro_signals( $html, $main_html );
+
 		return array(
-			'http_status'      => $status,
-			'noindex'          => $noindex,
-			'canonical_ok'     => $canonical_ok,
-			'title_len'        => mb_strlen( $title ),
-			'meta_len'         => mb_strlen( $meta_desc ),
-			'h1_count'         => count( $h1m[1] ?? array() ),
-			'h2_count'         => count( $h2m[1] ?? array() ),
-			'word_count'       => $word_count,
-			'kw_in_title'      => $kw_in_title,
-			'kw_in_h1'         => $kw_in_h1,
-			'outdated_years'   => $outdated_years,
-			'is_outdated_year' => $is_outdated_year,
-			'has_faq_schema'   => $has_faq_schema,
-			'has_faq_section'  => $has_faq_section,
-			'missing_faq'      => $missing_faq,
+			'http_status'          => $status,
+			'noindex'              => $noindex,
+			'meta_robots'          => $meta_robots,
+			'x_robots'             => $x_robots,
+			'canonical_ok'         => $canonical_ok,
+			'title_len'            => mb_strlen( $title ),
+			'meta_len'             => mb_strlen( $meta_desc ),
+			'h1_count'             => count( $h1m[1] ?? array() ),
+			'h2_count'             => count( $h2m[1] ?? array() ),
+			'word_count'           => $word_count,
+			'kw_in_title'          => $kw_in_title,
+			'kw_in_h1'             => $kw_in_h1,
+			'outdated_years'       => $outdated_years,
+			'is_outdated_year'     => $is_outdated_year,
+			'has_faq_schema'       => $has_faq_schema,
+			'has_faq_section'      => $has_faq_section,
+			'missing_faq'          => $missing_faq,
+			'cta_count'            => $cro['cta_count'],
+			'has_above_fold_cta'   => $cro['has_above_fold_cta'],
+			'has_whatsapp_or_chat' => $cro['has_whatsapp_or_chat'],
+			'has_booking_form'     => $cro['has_booking_form'],
+			'has_pricing_info'     => $cro['has_pricing_info'],
+			'has_trust_signals'    => $cro['has_trust_signals'],
+			'has_commercial_schema'=> $cro['has_commercial_schema'],
+		);
+	}
+
+	/**
+	 * Extract SXO & Conversion readiness signals from raw HTML and stripped main HTML.
+	 */
+	public static function extract_cro_signals( string $html, string $main_html = '' ): array {
+		if ( '' === $main_html ) {
+			$stripped  = preg_replace( '/<(header|footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
+			$main_html = is_string( $stripped ) ? $stripped : $html;
+		}
+
+		$cta_pattern = '/(<(?:a|button)\b[^>]*>(?:(?!<\/(?:a|button)>).){0,260}(?:book|reserve|enquire|inquire|quote|whatsapp|zalo|contact|buy|order|đặt|liên hệ|tư vấn|báo giá|nhận ưu đãi)(?:(?!<\/(?:a|button)>).){0,120}<\/(?:a|button)>|href=["\'](?:https?:\/\/(?:wa\.me|api\.whatsapp\.com|zalo\.me|m\.me)|tel:)[^"\']*["\'])/is';
+		$cta_count   = preg_match_all( $cta_pattern, $main_html );
+		$above_fold  = mb_substr( $main_html, 0, 6500 );
+		$has_above_fold_cta = (bool) preg_match( $cta_pattern, $above_fold )
+			|| (bool) preg_match( '/<form\b(?![^>]*(?:role=["\']search["\']|class=["\'][^"\']*search[^"\']*["\']))[^>]*>/i', $above_fold );
+
+		$has_whatsapp_or_chat = (bool) preg_match( '/(wa\.me|whatsapp|zalo\.me|m\.me|tawk\.to|crisp\.chat|livechat|href=["\']tel:)/i', $html );
+
+		$has_booking_form = false;
+		if ( preg_match_all( '/<form\b[^>]*>.*?<\/form>/is', $main_html, $form_matches ) ) {
+			foreach ( $form_matches[0] as $form_html ) {
+				if ( preg_match( '/(?:role=["\']search["\']|class=["\'][^"\']*search[^"\']*["\']|name=["\']s["\'])/i', $form_html ) ) {
+					continue;
+				}
+				if ( preg_match( '/(?:email|phone|tel|name|date|booking|wpcf7|wpforms|fluentform|elementor-form|gravity|gform_wrapper)/i', $form_html ) ) {
+					$has_booking_form = true;
+					break;
+				}
+			}
+		}
+		if ( ! $has_booking_form ) {
+			$has_booking_form = (bool) preg_match( '/class=["\'][^"\']*(?:wpcf7|wpforms|fluentform|elementor-form|booking-form|gform_wrapper)[^"\']*["\']/i', $main_html );
+		}
+
+		$has_pricing_info      = (bool) preg_match( '/(?:(?:\$|€|£|US\$)\s*\d|\d[\d.,]*\s*(?:\$|€|£)|(?:\d[\d.,]*)\s*(?:USD|VND|₫|đ)\b|(?:USD|VND)\s*\d|(?:price|giá|bảng giá|từ|from)\s*[:\-]?\s*(?:\$|€|£)?\d|\/\s*(?:pax|person|người|khách))/iu', $main_html );
+		$has_trust_signals     = (bool) preg_match( '/(tripadvisor|trustpilot|google\s*review|free\s*cancellation|money[\-\s]*back|certified|licensed|hủy\s*miễn\s*phí|cam\s*kết|đánh\s*giá\s*khách|khách\s*hàng\s*nói|AggregateRating)/iu', $html );
+		$has_commercial_schema = (bool) preg_match( '/"@type"\s*:\s*"(?:Product|Service|TouristTrip|Offer|LocalBusiness|AggregateRating)"/i', $html );
+
+		return array(
+			'cta_count'             => (int) $cta_count,
+			'has_above_fold_cta'    => $has_above_fold_cta,
+			'has_whatsapp_or_chat'  => $has_whatsapp_or_chat,
+			'has_booking_form'      => $has_booking_form,
+			'has_pricing_info'      => $has_pricing_info,
+			'has_trust_signals'     => $has_trust_signals,
+			'has_commercial_schema' => $has_commercial_schema,
 		);
 	}
 }

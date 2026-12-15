@@ -27,6 +27,14 @@ Trước khi viết, đảm bảo bài viết đạt cả 3 tiêu chí Helpful C
   - Tiền: `[số tiền] VND (approx. $[số] USD)`; khoảng giá: `$25 - $45 USD` (ghi rõ ước tính, không tự bịa tỷ giá).
 - **Sinh thái & Du lịch bền vững**: Cấm gợi ý cho cá ăn (`"fish feeding"`) hoặc chạm/đứng lên san hô.
 - **Last-Mile Draft Cleanup (từ `claude-seo`)**: Rà soát loại bỏ cụm từ AI sáo rỗng và ký tự ẩn/watermark Unicode trước khi xuất bản.
+- **Chống văn phong AI theo Wikipedia (`WP:AISIGNS` — *Signs of AI writing*)**:
+  1. **Cấm thổi phồng tầm quan trọng**: Không dùng `"stands/serves as a testament"`, `"pivotal moment"`, `"rich cultural heritage"`, `"enduring legacy"`, `"watershed moment"`, `"beacon of"`, `"plays a vital/significant role"`.
+  2. **Cấm từ vựng AI rập khuôn**: Không dùng `delve`, `intricate`, `tapestry`, `underscore`, `landscape`, `foster`, `enhance`, `crucial`, `vibrant`, `bustling`, `nestled`, `embark`, `unveil`.
+  3. **Cấm nối đuôi phân từ `-ing`**: Không gắn mệnh đề phân từ thừa cuối câu kiểu *"...thereby highlighting..."*, *"...ensuring an unforgettable experience"*, *"...making it a must-visit..."*.
+  4. **Cấm song song phủ định**: Không dùng mẫu *"It's not just X; it's Y"* / *"It is not merely..."*.
+  5. **Cấm lạm dụng bộ ba (`Rule of Three`)**: Không liệt kê máy móc 3 tính từ/danh từ liên tiếp ở mọi câu (*"fast, flexible, and secure"*).
+  6. **Tránh cấu trúc đối xứng rập khuôn**: Thay đổi độ dài đoạn linh hoạt, bỏ câu dẫn rào trước đón sau.
+  7. **Cấm dấu `—` / `–`**: Dùng dấu phẩy, ngoặc đơn hoặc `-`.
 
 ## 4. Tối Ưu GEO & Độ Phủ Chủ Đề (Đã Chắt Lọc Theo `claude-seo`)
 - **GEO Citability (không chunking máy móc)**: Tập trung đặt khối trả lời trực diện, rõ ràng (`40–65` từ) ở Overview và các `<h2>` trọng tâm / dạng câu hỏi (đặc biệt trong 30% đầu bài) để AI Overviews, ChatGPT, Perplexity dễ trích dẫn; không ép mọi `<h2>` đều theo một khuôn cứng.

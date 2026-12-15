@@ -652,6 +652,9 @@ class SWA_Admin
 												class="count">0</span></button>
 									</div>
 									<div class="swa-query-filters" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+										<button type="button" id="swa-action-cro-filter" class="swa-pill" data-cro-only="0" title="Chỉ hiện các nhiệm vụ tối ưu chuyển đổi (CRO/SXO/BOFU)">
+											<span><?php esc_html_e('Tăng chuyển đổi (CRO/SXO)', 'seo-web-analytics'); ?></span>
+										</button>
 										<button type="button" id="swa-scan-il-btn" class="swa-btn swa-btn--primary" style="height:34px;">
 											<span><?php esc_html_e('Quét Internal Link toàn Site', 'seo-web-analytics'); ?></span>
 										</button>

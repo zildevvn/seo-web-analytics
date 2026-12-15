@@ -461,7 +461,7 @@ class SWA_Content {
 			$cached = get_post_meta( $site_id, $cache_key, true );
 			if ( is_string( $cached ) && '' !== $cached ) {
 				$dec = json_decode( $cached, true );
-				if ( is_array( $dec ) && ! empty( $dec['url'] ) ) {
+				if ( is_array( $dec ) && ! empty( $dec['url'] ) && isset( $dec['cro_audit'] ) ) {
 					return $dec;
 				}
 			}
@@ -610,6 +610,7 @@ class SWA_Content {
 				. "LANGUAGE RULES:\n"
 				. "- Write `diagnosis` and `action_checklist` and `rich_snippet_idea` in VIETNAMESE.\n"
 				. "- Write `title_variants` (each <= 60 chars) and `meta_variants` (each 130-155 chars) in the SAME language as the webpage.\n"
+				. "- ANTI-AI RULES (WP:AISIGNS): Avoid AI buzzwords (`delve`, `vibrant`, `unveil`, `embark`, `crucial`, `tapestry`), inflated claims (`testament`, `ultimate`, `must-visit`), negative parallelisms (`not just X, it's Y`), and `—`/`–`.\n"
 				. "URL: {$url}\n"
 				. "Current Title ({$title_len} chars): {$title}\n"
 				. "Current Meta ({$meta_len} chars): {$meta_desc}\n"
@@ -693,7 +694,7 @@ class SWA_Content {
 			$cached = get_post_meta( $site_id, $cache_key, true );
 			if ( is_string( $cached ) && '' !== $cached ) {
 				$dec = json_decode( $cached, true );
-				if ( is_array( $dec ) && ! empty( $dec['url'] ) ) {
+				if ( is_array( $dec ) && ! empty( $dec['url'] ) && isset( $dec['cro_audit'] ) ) {
 					return $dec;
 				}
 			}
@@ -784,6 +785,17 @@ class SWA_Content {
 			$kw_count += mb_substr_count( $body_low, $kl );
 		}
 
+		// SXO & Conversion readiness check on the target page.
+		$cro_audit = class_exists( 'SWA_Sync' )
+			? SWA_Sync::extract_cro_signals( $html )
+			: array(
+				'has_above_fold_cta'   => false,
+				'has_whatsapp_or_chat' => false,
+				'has_booking_form'     => false,
+				'has_pricing_info'     => false,
+				'has_trust_signals'    => false,
+			);
+
 		// Scan related pages on same domain for 3-5 real internal link opportunities.
 		$internal_links = self::find_internal_link_candidates( $site_id, $url, $norm_path, $query );
 
@@ -798,6 +810,7 @@ class SWA_Content {
 				. "LANGUAGE RULES:\n"
 				. "- Write `heading_diagnosis`, `insert_location`, `heading_replacements[].action`, `heading_replacements[].reason`, and `internal_link_tips` in VIETNAMESE.\n"
 				. "- Write `heading_replacements[].new_heading`, `deep_section_title`, and `deep_section_html` in the SAME language as the webpage content.\n"
+				. "- ANTI-AI RULES (WP:AISIGNS): In `deep_section_html` and headings, write naturally like a human editor; FORBID inflated symbolism (`testament`, `pivotal`, `rich cultural heritage`), AI buzzwords (`delve`, `intricate`, `tapestry`, `foster`, `vibrant`, `bustling`, `nestled`), trailing `-ing` tack-ons (`...thereby highlighting...`), negative parallelisms (`It's not just X; it's Y`), mechanical Rule-of-Three triplets, and `—`/`–`.\n"
 				. "Target URL: {$url}\n"
 				. "Primary Target Keyword: {$primary_kw}\n"
 				. "Related Keywords: {$query}\n"
@@ -806,6 +819,7 @@ class SWA_Content {
 				. 'Current H2: ' . ( ! empty( $h2_list ) ? implode( ' | ', array_slice( $h2_list, 0, 12 ) ) : 'None' ) . "\n"
 				. 'Current H3: ' . ( ! empty( $h3_list ) ? implode( ' | ', array_slice( $h3_list, 0, 12 ) ) : 'None' ) . "\n"
 				. 'Related GSC Semantic Queries: ' . ( ! empty( $sem_list ) ? implode( ', ', $sem_list ) : 'N/A' ) . "\n"
+				. 'CRO/SXO Signals: ' . wp_json_encode( $cro_audit ) . "\n"
 				. "Page Excerpt:\n{$excerpt}\n\n"
 				. "Return ONLY valid JSON with these exact keys:\n"
 				. "{\n"
@@ -817,7 +831,8 @@ class SWA_Content {
 				. "  \"insert_location\": \"Exact instruction in Vietnamese telling which existing H2/H3 to paste the new section right after\",\n"
 				. "  \"deep_section_title\": \"Compelling H2 title containing target keyword naturally\",\n"
 				. "  \"deep_section_html\": \"Complete ready-to-paste HTML section (<h2>, <p>, <h3>, <ul><li>) ~200 words rich in semantic context and practical details\",\n"
-				. "  \"internal_link_tips\": [\"Tip 1 in Vietnamese\", \"Tip 2 in Vietnamese\"]\n"
+				. "  \"internal_link_tips\": [\"Tip 1 in Vietnamese\", \"Tip 2 in Vietnamese\"],\n"
+				. "  \"cro_tips\": [\"1-2 concrete conversion/SXO fixes in Vietnamese based on false CRO/SXO signals above\"]\n"
 				. '}';
 
 			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
@@ -860,6 +875,7 @@ class SWA_Content {
 			'kw_count'       => $kw_count,
 			'top_queries'    => $top_queries,
 			'internal_links' => $internal_links,
+			'cro_audit'      => $cro_audit,
 			'ai'             => $ai_data,
 		);
 
