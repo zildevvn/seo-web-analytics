@@ -35,6 +35,9 @@ Whenever modifying `SWA_Sync::auto_generate_actions()`, `SWA_Content`, or Tab 04
    - `crawl_url_diagnostics()` must extract live SXO/Conversion signals (`has_above_fold_cta`, `cta_count`, `has_whatsapp_or_chat`, `has_booking_form`, `has_pricing_info`, `has_trust_signals`, `has_commercial_schema`).
    - Detect high-traffic BOFU/commercial pages with `0` Key Events (`P1 [CRO/SXO]` when `curr_sessions >= 30`, `P2 [CRO/SXO]` when `curr_sessions >= 15` or Group `D`) and verify exact conversion blockers (`[Đã xác minh]`) before suggesting fixes.
    - `evaluate_fixed_tasks_report()` must track `url_key_events` alongside clicks/sessions so conversion improvements are measured on `done` tasks.
+6. **Root-Cause-to-Solution Alignment**:
+   - Every `[Đã xác minh]` issue reported in `cause` (`verify_root_cause_with_crawl()`, both Gemini 5-key JSON with `solution_steps` and deterministic fallback) MUST have a corresponding concrete fix step in `solution` via `append_verified_crawl_fixes_to_solution()` — covering Technical (`http_status`, `noindex`, `canonical_ok`/`canonical_target`, `html_over_2mb`), On-Page & Meta (`title_len`, `meta_len`, `meta_echoes_title` anti-templated gate, `h1_count`, `h2_count`, `kw_in_title`/`kw_in_h1`, `imgs_missing_alt`, `is_thin_content`, `is_outdated_year`), FAQ/Schema (`missing_faq` via Rank Math FAQ block `titleWrapper: p`, `has_commercial_schema`), Keyword Mapping & Intent (`evaluate_keyword_mapping()`), and all SXO/CRO signals (`has_above_fold_cta`, `has_whatsapp_or_chat`/`has_booking_form`, `has_pricing_info`, `has_trust_signals`), plus `Root Cause` text cross-checks.
+   - Refresh `cause` and `solution` on `Sync Now` for both `todo` and stale `in_progress` tasks missing verified root-cause fixes (never overwrite `done` tasks).
 
 # Sync Now & URL Normalization Rules
 

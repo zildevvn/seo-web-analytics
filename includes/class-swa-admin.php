@@ -1131,6 +1131,20 @@ class SWA_Admin
 					</div>
 				</div>
 
+				<!-- Conversion Breakdown Modal (Page + Event) -->
+				<div id="swa-conv-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true"
+					aria-labelledby="swa-conv-modal-title">
+					<div class="swa-modal__backdrop"></div>
+					<div class="swa-modal__dialog" style="max-width:760px;">
+						<div class="swa-modal__header">
+							<h3 id="swa-conv-modal-title"><?php esc_html_e('Chi tiết Chuyển đổi & Doanh thu (Trang & Event GA4)', 'seo-web-analytics'); ?></h3>
+							<button type="button" class="swa-modal__close"
+								aria-label="<?php esc_attr_e('Đóng', 'seo-web-analytics'); ?>">&times;</button>
+						</div>
+						<div class="swa-modal__body" id="swa-conv-modal-body"></div>
+					</div>
+				</div>
+
 				<!-- Action Plan Modal -->
 				<div id="swa-action-modal" class="swa-modal" style="display:none;" role="dialog" aria-modal="true"
 					aria-labelledby="swa-action-modal-title">
@@ -2436,6 +2450,7 @@ class SWA_Admin
 
 		$devices_agg = array();
 		$events_agg = array();
+		$page_events_agg = array();
 		foreach ($behavior_sites as $bs_id) {
 			$raw_b = get_post_meta((int) $bs_id, '_swa_ga4_behavior_' . $days, true);
 			$dec_b = is_string($raw_b) ? json_decode($raw_b, true) : array();
@@ -2478,7 +2493,38 @@ class SWA_Admin
 				$events_agg[$ename]['users'] += (int) ($ev['users'] ?? 0);
 				$events_agg[$ename]['key_events'] += (int) ($ev['key_events'] ?? 0);
 			}
+			foreach ($dec_b['page_events'] ?? array() as $pe) {
+				$pp = (string) ($pe['page_path'] ?? '/');
+				$en = (string) ($pe['event_name'] ?? '');
+				if ('' === $en) {
+					continue;
+				}
+				$pk = $pp . '|' . $en;
+				if (!isset($page_events_agg[$pk])) {
+					$page_events_agg[$pk] = array(
+						'page_path' => $pp,
+						'event_name' => $en,
+						'key_events' => 0,
+						'event_count' => 0,
+						'revenue' => 0.0,
+					);
+				}
+				$page_events_agg[$pk]['key_events'] += (int) ($pe['key_events'] ?? 0);
+				$page_events_agg[$pk]['event_count'] += (int) ($pe['event_count'] ?? 0);
+				$page_events_agg[$pk]['revenue'] += (float) ($pe['revenue'] ?? 0);
+			}
 		}
+
+		$page_events_out = array_values($page_events_agg);
+		usort(
+			$page_events_out,
+			static function ($a, $b) {
+				if ($b['key_events'] !== $a['key_events']) {
+					return $b['key_events'] <=> $a['key_events'];
+				}
+				return $b['revenue'] <=> $a['revenue'];
+			}
+		);
 
 		$devices_out = array();
 		foreach ($devices_agg as $d) {
@@ -2631,6 +2677,7 @@ class SWA_Admin
 					'devices' => $devices_out,
 					'events' => array_slice($events_out, 0, 25),
 				),
+				'conversion_breakdown' => array_slice($page_events_out, 0, 40),
 				'content_performance' => $content_performance,
 				'content_clusters' => $content_clusters,
 				'content_audit' => $content_audit,

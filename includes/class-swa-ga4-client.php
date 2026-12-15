@@ -290,4 +290,108 @@ class SWA_GA4_Client {
 
 		return $rows;
 	}
+
+	/**
+	 * Run a GA4 Organic Search report breaking down Key Events & Revenue by landingPage + eventName.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_page_key_events_report(
+		string $access_token,
+		string $property_id,
+		string $start_date,
+		string $end_date,
+		int $limit = 100
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
+
+		$payload = array(
+			'dateRanges'      => array(
+				array(
+					'startDate' => $start_date,
+					'endDate'   => $end_date,
+				),
+			),
+			'dimensions'      => array(
+				array( 'name' => 'landingPage' ),
+				array( 'name' => 'eventName' ),
+			),
+			'metrics'         => array(
+				array( 'name' => 'keyEvents' ),
+				array( 'name' => 'eventCount' ),
+				array( 'name' => 'totalRevenue' ),
+			),
+			'dimensionFilter' => array(
+				'filter' => array(
+					'fieldName'    => 'sessionDefaultChannelGroup',
+					'stringFilter' => array(
+						'matchType' => 'EXACT',
+						'value'     => 'Organic Search',
+					),
+				),
+			),
+			'limit'           => (string) max( $limit, 100 ),
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 30,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi GA4 Page Key Events API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_error', 'GA4 Page Key Events API (' . $code . '): ' . $msg );
+		}
+
+		$rows = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$d_vals     = $row['dimensionValues'] ?? array();
+				$m_vals     = $row['metricValues'] ?? array();
+				$key_events = (int) ( $m_vals[0]['value'] ?? 0 );
+				$event_cnt  = (int) ( $m_vals[1]['value'] ?? 0 );
+				$revenue    = round( (float) ( $m_vals[2]['value'] ?? 0 ), 2 );
+				if ( $key_events <= 0 && $revenue <= 0.0 ) {
+					continue;
+				}
+				$raw_page = (string) ( $d_vals[0]['value'] ?? '/' );
+				$ev_name  = (string) ( $d_vals[1]['value'] ?? '' );
+				if ( '' === $ev_name ) {
+					continue;
+				}
+				$rows[] = array(
+					'page_path'   => SWA_Sync::normalize_path( $raw_page ),
+					'event_name'  => $ev_name,
+					'key_events'  => $key_events,
+					'event_count' => $event_cnt,
+					'revenue'     => $revenue,
+				);
+			}
+		}
+
+		usort(
+			$rows,
+			static function ( $a, $b ) {
+				if ( $b['key_events'] !== $a['key_events'] ) {
+					return $b['key_events'] <=> $a['key_events'];
+				}
+				return $b['revenue'] <=> $a['revenue'];
+			}
+		);
+
+		return array_slice( $rows, 0, $limit );
+	}
 }

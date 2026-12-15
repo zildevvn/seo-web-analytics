@@ -1171,7 +1171,7 @@ class SWA_Content {
 			$impr      = (int) ( $pr['curr_impressions'] ?? 0 );
 			$pos       = round( (float) ( $pr['curr_position'] ?? 0 ), 1 );
 			$inc       = (int) ( $t_page['incoming_count'] ?? 0 );
-			$focus_kw  = trim( (string) ( $pr['primary_keyword'] ?? '' ) );
+			$focus_kw  = trim( explode( ',', (string) ( $pr['primary_keyword'] ?? '' ) )[0] ?? '' );
 
 			// Prioritize pages with < 3 incoming links and either impressions >= 30 or a confirmed Focus Keyword.
 			if ( $inc < 3 && ( $impr >= 30 || '' !== $focus_kw ) ) {

@@ -73,6 +73,8 @@
 			}
 			const data = res.data;
 			cachedDashboardData = data;
+			cachedConversionBreakdown = Array.isArray(data.conversion_breakdown) ? data.conversion_breakdown : [];
+			cachedTopConverting = Array.isArray(data.behavior?.top_converting) ? data.behavior.top_converting : [];
 			if (data.period) {
 				$('#swa-period-label').text(`${data.period.start} → ${data.period.end}`);
 			}
@@ -113,21 +115,30 @@
 			{ title: 'Vị trí TB', value: k.position > 0 ? k.position : '—', delta: renderDelta(d.position, ' vị trí'), icon: svgIcons.position, tone: 'amber' }
 		];
 
+		const topConvItem = cachedConversionBreakdown[0] || null;
+		const topConvPage = topConvItem
+			? `${topConvItem.page_path} (${topConvItem.event_name})`
+			: (cachedTopConverting[0] ? `${cachedTopConverting[0].path}` : '');
+		const convSubHtml = topConvPage
+			? `<div style="font-size:11px;color:#0f766e;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(topConvPage)}">Top: <strong>${escHtml(topConvPage)}</strong> · Xem chi tiết →</div>`
+			: '<div style="font-size:11px;color:#64748b;margin-top:4px;">Bấm để xem theo Trang & Event →</div>';
+
 		const ga4Cards = [
 			{ title: 'Phiên tự nhiên (GA4)', value: fmtNum(k.sessions), delta: renderDelta(d.sessions, '%', diff('sessions'), 'phiên'), icon: svgIcons.sessions, tone: 'emerald' },
 			{ title: 'Phiên tương tác', value: fmtNum(k.engaged_sessions), delta: renderDelta(d.engaged, '%', diff('engaged_sessions'), 'phiên'), icon: svgIcons.engaged, tone: 'emerald' },
 			{ title: 'Tỷ lệ tương tác', value: `${k.engagement_rate}%`, delta: renderDelta(d.engagement_rate, ' đ%'), icon: svgIcons.engRate, tone: '' },
-			{ title: 'Chuyển đổi / Doanh thu', value: `${fmtNum(k.key_events)} / $${fmtNum(k.revenue)}`, delta: renderDelta(d.key_events, '%', diff('key_events'), 'chuyển đổi'), icon: svgIcons.revenue, tone: 'amber' }
+			{ id: 'swa-conv-kpi-card', title: 'Chuyển đổi / Doanh thu', value: `${fmtNum(k.key_events)} / $${fmtNum(k.revenue)}`, delta: renderDelta(d.key_events, '%', diff('key_events'), 'chuyển đổi'), extra: convSubHtml, icon: svgIcons.revenue, tone: 'amber' }
 		];
 
 		const buildHtml = (list) => list.map((c) => `
-			<div class="swa-kpi-card">
+			<div class="swa-kpi-card" ${c.id ? `id="${c.id}" style="cursor:pointer;" title="Bấm để xem chi tiết Trang & Event chuyển đổi"` : ''}>
 				<div class="swa-kpi-top">
 					<span class="swa-kpi-title">${c.title}</span>
 					<span class="swa-kpi-icon ${c.tone ? 'swa-kpi-icon--' + c.tone : ''}" aria-hidden="true">${c.icon}</span>
 				</div>
 				<div class="swa-kpi-value">${c.value}</div>
 				<div class="swa-kpi-delta">${c.delta}</div>
+				${c.extra || ''}
 			</div>
 		`).join('');
 
@@ -2717,6 +2728,68 @@
 	});
 
 	let cachedDashboardData = null;
+	let cachedConversionBreakdown = [];
+	let cachedTopConverting = [];
+
+	$(document).on('click', '#swa-conv-kpi-card', function () {
+		let bodyHtml = '';
+		if (cachedConversionBreakdown.length) {
+			const rowsHtml = cachedConversionBreakdown.map((r) => `
+				<tr>
+					<td><strong>${escHtml(r.page_path)}</strong></td>
+					<td><span class="swa-pill" style="padding:2px 8px;font-size:11px;background:#ecfdf5;color:#065f46;">${escHtml(r.event_name)}</span></td>
+					<td class="is-num"><strong>${fmtNum(r.key_events)}</strong></td>
+					<td class="is-num">${fmtNum(r.event_count)}</td>
+					<td class="is-num">$${fmtNum(r.revenue)}</td>
+				</tr>
+			`).join('');
+			bodyHtml = `
+				<div class="swa-table-responsive" style="max-height:420px;overflow:auto;">
+					<table class="swa-lp-table">
+						<thead>
+							<tr>
+								<th>Trang (URL)</th>
+								<th>Sự kiện GA4 (Event)</th>
+								<th class="is-num">Chuyển đổi</th>
+								<th class="is-num">Số lần kích hoạt</th>
+								<th class="is-num">Doanh thu</th>
+							</tr>
+						</thead>
+						<tbody>${rowsHtml}</tbody>
+					</table>
+				</div>
+			`;
+		} else if (cachedTopConverting.length) {
+			const fbRows = cachedTopConverting.map((r) => `
+				<tr>
+					<td><strong>${escHtml(r.path || r.url)}</strong></td>
+					<td><span style="color:#64748b;font-size:12px;">Chưa tách theo Event (hãy bấm Đồng bộ ngay)</span></td>
+					<td class="is-num"><strong>${fmtNum(r.key_events)}</strong></td>
+					<td class="is-num">$${fmtNum(r.revenue)}</td>
+				</tr>
+			`).join('');
+			bodyHtml = `
+				<p class="swa-subtitle" style="margin-bottom:10px;">Hãy bấm <strong>Đồng bộ ngay</strong> để GA4 tải thêm tên từng Event tương ứng trên mỗi trang.</p>
+				<div class="swa-table-responsive" style="max-height:420px;overflow:auto;">
+					<table class="swa-lp-table">
+						<thead>
+							<tr>
+								<th>Trang (URL)</th>
+								<th>Sự kiện GA4 (Event)</th>
+								<th class="is-num">Chuyển đổi</th>
+								<th class="is-num">Doanh thu</th>
+							</tr>
+						</thead>
+						<tbody>${fbRows}</tbody>
+					</table>
+				</div>
+			`;
+		} else {
+			bodyHtml = '<p>Chưa ghi nhận lượt chuyển đổi (Key Events) hoặc doanh thu nào từ Organic Search trong kỳ này.</p>';
+		}
+		$('#swa-conv-modal-body').html(bodyHtml);
+		$('#swa-conv-modal').fadeIn(140);
+	});
 
 	const csvEscape = (v) => {
 		const s = String(v ?? '').replace(/\r?\n/g, ' ');
