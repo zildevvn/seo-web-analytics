@@ -29,6 +29,7 @@ require_once SWA_PLUGIN_DIR . 'includes/class-swa-content.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-technical.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-geo.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-roadmap.php';
+require_once SWA_PLUGIN_DIR . 'includes/class-swa-blog.php';
 require_once SWA_PLUGIN_DIR . 'includes/class-swa-admin.php';
 
 /**

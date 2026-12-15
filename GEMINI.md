@@ -39,3 +39,20 @@ Whenever modifying `SWA_Sync::sync_site()`, `auto_discover_links()`, `sync_site_
    - Always normalize ingested GSC/GA4 URLs through `SWA_DB::normalize_url()` / `SWA_DB::strip_tracking_query_params()` before saving to `wp_swa_links` or `wp_swa_queries` (`page_url`).
    - Strip known search/ads/social tracking parameters (`ved`, `ictx`, `usg`, `ei`, `sa`, `opi`, `sca_esv`, `source`, `cd`, `cad`, `uact`, `srsltid`, `gclid`, `gbraid`, `wbraid`, `dclid`, `fbclid`, `msclkid`, `yclid`, `ttclid`, `li_fat_id`, `mc_cid`, `mc_eid`, `_ga`, `_gl`, `ref`, `referrer`, and `utm_*`) while preserving functional query parameters.
    - Ensure `sync_site_links()` removes stale tracking-parameter URL rows and their metrics on `Sync Now` instead of leaving orphaned variants.
+
+# AI Blog Writer (Tab 10) Rules
+
+Whenever modifying `SWA_Blog` or Tab 10 (`10. Tạo Blog AI`):
+
+1. **Duplicate Focus Keyword Guard (Check Before Gemini Call)**:
+   - Before calling Gemini API in `SWA_Blog::generate_draft()`, always check whether the target Focus Keyword already exists on the selected domain (`wp_swa_links.primary_keyword` for `$site_id`, plus local `wp_postmeta` or remote WP REST/Bridge check when available).
+   - If a matching post/URL already exists, abort immediately without calling Gemini and return an informative error containing the existing URL/post link to prevent Keyword Cannibalization.
+2. **Default English Output**:
+   - Generate blog content in English by default unless explicitly requested otherwise.
+3. **SEO Title & Meta Description Standard**:
+   - Always follow `.agents/skills/seo-meta-writer/SKILL.md` when generating or optimizing SEO Titles and Meta Descriptions in `SWA_Blog` (Tab 10) or `SWA_Content` (Low CTR / On-page).
+4. **Blog Content Structure Standard**:
+   - Always follow `.agents/skills/blog-structure/SKILL.md` in `SWA_Blog::generate_draft()` (3-sentence Overview using `extra_notes` -> `[vm_table_of_content]` shortcode -> `<h4>Quick Facts</h4>` + `<ul>` -> numbered `<h2>` main sections -> numbered `<h2>{N+1}. Frequently Asked Questions</h2>` -> `<!-- wp:rank-math/faq-block {"titleWrapper":"p"} -->` with 5 questions -> numbered `<h2>{N+2}. Conclusion</h2>`).
+5. **Blog Content Quality, SEO Analysis & Outlines Standard**:
+   - Follow `.agents/skills/seo-brief-analyzer/SKILL.md` for Step 1 ("Phân tích SEO & Dàn ý"): filter non-competitor SERP domains, classify into the 6 blog types (prioritizing Destination Guide rules for `destination_guide`), analyze Search Intent & SERP Format, separate Topic/Depth/Quality gaps, define concrete Information Gain & E-E-A-T signals, enforce Website Relevance & real Internal Link planning, and produce structured per-section `winning_outline` items in Vietnamese (headings/keywords in English).
+   - Follow `.agents/skills/blog-content-writer/SKILL.md` (Who/How/Why test, natural keyword usage without forced `%` density, no word-padding, Cross-Page Fact Consistency, eco-friendly rules) and `.agents/skills/blog-outlines/SKILL.md` (classify Focus Keyword into the matching blog type outline before drafting).

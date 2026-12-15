@@ -46,6 +46,8 @@ class SWA_Admin
 		add_action('wp_ajax_swa_save_link_keyword', array(__CLASS__, 'ajax_save_link_keyword'));
 		add_action('wp_ajax_swa_sync_wp_focus_keywords', array(__CLASS__, 'ajax_sync_wp_focus_keywords'));
 		add_action('wp_ajax_swa_scan_internal_links', array(__CLASS__, 'ajax_scan_internal_links'));
+		add_action('wp_ajax_swa_generate_blog_ai', array(__CLASS__, 'ajax_generate_blog_ai'));
+		add_action('wp_ajax_swa_publish_blog_post', array(__CLASS__, 'ajax_publish_blog_post'));
 		add_action('admin_post_swa_download_bridge_plugin', array(__CLASS__, 'download_bridge_plugin'));
 	}
 
@@ -403,6 +405,14 @@ class SWA_Admin
 							<path d="M17 7h4v4" />
 						</svg>
 						<span><?php esc_html_e('09. Lộ trình Tăng trưởng', 'seo-web-analytics'); ?></span>
+					</button>
+					<button type="button" class="swa-tab" data-tab="blog" role="tab" aria-selected="false">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+							stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M12 20h9" />
+							<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+						</svg>
+						<span><?php esc_html_e('10. Tạo Blog AI', 'seo-web-analytics'); ?></span>
 					</button>
 				</div>
 
@@ -1097,6 +1107,7 @@ class SWA_Admin
 						</div>
 
 						<?php self::render_roadmap_tab_panel(); ?>
+						<?php self::render_blog_tab_panel(); ?>
 
 					<?php endif; ?>
 				</div>
@@ -1931,6 +1942,7 @@ class SWA_Admin
 											</div>
 
 											<?php self::render_roadmap_tab_panel(); ?>
+						<?php self::render_blog_tab_panel(); ?>
 
 										<?php endif; ?>
 									</td>
@@ -3673,8 +3685,8 @@ class SWA_Admin
 		$plugin_php = "<?php\n"
 			. "/**\n"
 			. " * Plugin Name: SWA Focus Keyword Bridge\n"
-			. " * Description: Expose Rank Math / Yoast Focus Keywords securely via REST API for SEO Web Analytics.\n"
-			. " * Version: 1.1.0\n"
+			. " * Description: Expose Rank Math / Yoast Focus Keywords and publish SEO posts securely via REST API for SEO Web Analytics.\n"
+			. " * Version: 1.2.0\n"
 			. " * Author: SEO Web Analytics\n"
 			. " */\n\n"
 			. "if ( ! defined( 'ABSPATH' ) ) { exit; }\n\n"
@@ -3713,7 +3725,35 @@ class SWA_Admin
 			. "\t\t\t\t\t);\n"
 			. "\t\t\t\t}\n"
 			. "\t\t\t}\n"
-			. "\t\t\treturn rest_ensure_response( array( 'version' => '1.1.0', 'items' => \$out ) );\n"
+			. "\t\t\treturn rest_ensure_response( array( 'version' => '1.2.0', 'items' => \$out ) );\n"
+			. "\t\t},\n"
+			. "\t) );\n"
+			. "\tregister_rest_route( 'swa-bridge/v1', '/publish-post', array(\n"
+			. "\t\t'methods'             => 'POST',\n"
+			. "\t\t'permission_callback' => function () { return current_user_can( 'publish_posts' ); },\n"
+			. "\t\t'callback'            => function ( \$req ) {\n"
+			. "\t\t\t\$p = \$req->get_json_params();\n"
+			. "\t\t\t\$status = ( isset( \$p['status'] ) && 'publish' === \$p['status'] ) ? 'publish' : 'draft';\n"
+			. "\t\t\t\$pid = wp_insert_post( array(\n"
+			. "\t\t\t\t'post_type'    => 'post',\n"
+			. "\t\t\t\t'post_status'  => \$status,\n"
+			. "\t\t\t\t'post_title'   => sanitize_text_field( (string) ( \$p['title'] ?? '' ) ),\n"
+			. "\t\t\t\t'post_name'    => sanitize_title( (string) ( \$p['slug'] ?? '' ) ),\n"
+			. "\t\t\t\t'post_content' => (string) ( \$p['content'] ?? '' ),\n"
+			. "\t\t\t\t'post_excerpt' => sanitize_textarea_field( (string) ( \$p['excerpt'] ?? '' ) ),\n"
+			. "\t\t\t), true );\n"
+			. "\t\t\tif ( is_wp_error( \$pid ) ) { return \$pid; }\n"
+			. "\t\t\t\$fk = sanitize_text_field( (string) ( \$p['focus_keyword'] ?? '' ) );\n"
+			. "\t\t\t\$st = sanitize_text_field( (string) ( \$p['seo_title'] ?? '' ) );\n"
+			. "\t\t\t\$md = sanitize_text_field( (string) ( \$p['meta_description'] ?? '' ) );\n"
+			. "\t\t\tif ( '' !== \$fk ) { update_post_meta( \$pid, 'rank_math_focus_keyword', \$fk ); update_post_meta( \$pid, '_yoast_wpseo_focuskw', \$fk ); }\n"
+			. "\t\t\tif ( '' !== \$st ) { update_post_meta( \$pid, 'rank_math_title', \$st ); update_post_meta( \$pid, '_yoast_wpseo_title', \$st ); }\n"
+			. "\t\t\tif ( '' !== \$md ) { update_post_meta( \$pid, 'rank_math_description', \$md ); update_post_meta( \$pid, '_yoast_wpseo_metadesc', \$md ); }\n"
+			. "\t\t\treturn rest_ensure_response( array(\n"
+			. "\t\t\t\t'post_id'  => (int) \$pid,\n"
+			. "\t\t\t\t'view_url' => get_permalink( (int) \$pid ),\n"
+			. "\t\t\t\t'edit_url' => admin_url( 'post.php?post=' . (int) \$pid . '&action=edit' ),\n"
+			. "\t\t\t) );\n"
 			. "\t\t},\n"
 			. "\t) );\n"
 			. "} );\n";
@@ -3751,6 +3791,203 @@ class SWA_Admin
 		}
 
 		$res = SWA_Content::scan_internal_link_graph_batch($site_id, $offset, 3);
+		wp_send_json_success($res);
+	}
+
+	/**
+	 * Render Tab 10: AI Blog Writer & Publisher.
+	 */
+	private static function render_blog_tab_panel(): void
+	{
+		?>
+		<div id="swa-tab-blog" class="swa-tab-panel" role="tabpanel">
+			<div class="swa-card" style="margin-bottom:16px;">
+				<div class="swa-card-header">
+					<h3><?php esc_html_e('10. Tạo Blog chuẩn SEO bằng Gemini AI & Tự động đăng WordPress', 'seo-web-analytics'); ?></h3>
+					<p class="swa-subtitle">
+						<?php esc_html_e('Nhập Focus Keyword → Gemini AI viết bài hoàn chỉnh (SEO Title, Meta, H2/H3, FAQ + Schema, Internal Link thực tế) → Bạn duyệt & chỉnh sửa → Lưu nháp hoặc Đăng ngay lên Domain đang chọn.', 'seo-web-analytics'); ?>
+					</p>
+				</div>
+
+				<div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px;">
+					<div>
+						<label for="swa-blog-fk" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<?php esc_html_e('Từ khóa chính (Focus Keyword) *', 'seo-web-analytics'); ?>
+						</label>
+						<input type="text" id="swa-blog-fk" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;"
+							placeholder="<?php esc_attr_e('VD: what to eat in phu quoc, ba na hills cable car ticket...', 'seo-web-analytics'); ?>" />
+					</div>
+					<div>
+						<label for="swa-blog-length" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<?php esc_html_e('Độ dài mục tiêu', 'seo-web-analytics'); ?>
+						</label>
+						<select id="swa-blog-length" class="swa-select" style="width:100%;height:36px!important;">
+							<option value="short"><?php esc_html_e('Ngắn gọn (~800 từ)', 'seo-web-analytics'); ?></option>
+							<option value="medium" selected><?php esc_html_e('Chuẩn SEO (~1,400 từ)', 'seo-web-analytics'); ?></option>
+							<option value="long"><?php esc_html_e('Chuyên sâu (~2,000+ từ)', 'seo-web-analytics'); ?></option>
+						</select>
+					</div>
+				</div>
+
+				<div style="display:grid;grid-template-columns:1fr 2fr;gap:12px;margin-bottom:14px;">
+					<div>
+						<label for="swa-blog-tone" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<?php esc_html_e('Giọng văn', 'seo-web-analytics'); ?>
+						</label>
+						<select id="swa-blog-tone" class="swa-select" style="width:100%;height:36px!important;">
+							<option value="Chuyên gia du lịch địa phương, thực tế & đáng tin cậy"><?php esc_html_e('Chuyên gia thực tế (E-E-A-T)', 'seo-web-analytics'); ?></option>
+							<option value="Thân thiện, chia sẻ trải nghiệm chi tiết"><?php esc_html_e('Thân thiện / Chia sẻ trải nghiệm', 'seo-web-analytics'); ?></option>
+							<option value="Tư vấn bán tour chuyên nghiệp, thúc đẩy chuyển đổi"><?php esc_html_e('Bán hàng / Tối ưu chuyển đổi', 'seo-web-analytics'); ?></option>
+						</select>
+					</div>
+					<div>
+						<label for="swa-blog-notes" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<?php esc_html_e('Ghi chú thêm cho AI (tùy chọn)', 'seo-web-analytics'); ?>
+						</label>
+						<input type="text" id="swa-blog-notes" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;"
+							placeholder="<?php esc_attr_e('VD: Nhấn mạnh giá vé mới nhất 2026, gợi ý đặt combo đưa đón...', 'seo-web-analytics'); ?>" />
+					</div>
+				</div>
+
+				<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+					<button type="button" id="swa-blog-gen-btn" class="swa-btn swa-btn--primary">
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+						</svg>
+						<span><?php esc_html_e('Tạo bài bằng Gemini AI', 'seo-web-analytics'); ?></span>
+					</button>
+					<span id="swa-blog-gen-status" class="swa-subtitle" style="margin:0;"></span>
+				</div>
+			</div>
+
+			<div id="swa-blog-editor-card" class="swa-card" style="display:none;">
+				<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+					<div>
+						<h3><?php esc_html_e('Xem trước & Chỉnh sửa trước khi đăng WordPress', 'seo-web-analytics'); ?></h3>
+						<p class="swa-subtitle" id="swa-blog-word-count"></p>
+					</div>
+					<div style="display:flex;gap:8px;flex-wrap:wrap;">
+						<button type="button" id="swa-blog-toggle-mode" class="swa-btn swa-btn--secondary" style="height:34px;">
+							<span><?php esc_html_e('Chế độ HTML', 'seo-web-analytics'); ?></span>
+						</button>
+						<button type="button" id="swa-blog-draft-btn" class="swa-btn swa-btn--secondary" style="height:34px;">
+							<span><?php esc_html_e('Lưu nháp (Draft)', 'seo-web-analytics'); ?></span>
+						</button>
+						<button type="button" id="swa-blog-publish-btn" class="swa-btn swa-btn--primary" style="height:34px;">
+							<span><?php esc_html_e('Đăng ngay (Publish)', 'seo-web-analytics'); ?></span>
+						</button>
+					</div>
+				</div>
+
+				<div id="swa-blog-publish-result" class="swa-notice swa-notice--success" style="display:none;margin-bottom:14px;"></div>
+
+				<div id="swa-blog-brief-box" style="display:none;margin-bottom:14px;padding:12px 14px;background:#f8fafc;border:1px solid var(--swa-color-border);border-radius:8px;font-size:12.5px;line-height:1.5;"></div>
+
+				<div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px;">
+					<div>
+						<label for="swa-blog-title" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;"><?php esc_html_e('Tiêu đề bài viết (H1)', 'seo-web-analytics'); ?></label>
+						<input type="text" id="swa-blog-title" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;font-weight:600;" />
+					</div>
+					<div>
+						<label for="swa-blog-slug" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;"><?php esc_html_e('Đường dẫn (Slug)', 'seo-web-analytics'); ?></label>
+						<input type="text" id="swa-blog-slug" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;font-family:var(--swa-font-mono);font-size:12px;" />
+					</div>
+				</div>
+
+				<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+					<div>
+						<label for="swa-blog-seo-title" style="display:flex;justify-content:space-between;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<span><?php esc_html_e('SEO Title (Rank Math / Yoast)', 'seo-web-analytics'); ?></span>
+							<span id="swa-blog-seo-title-len" style="font-family:var(--swa-font-mono);font-weight:500;">0/60</span>
+						</label>
+						<input type="text" id="swa-blog-seo-title" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+					</div>
+					<div>
+						<label for="swa-blog-meta-desc" style="display:flex;justify-content:space-between;font-weight:600;font-size:12.5px;margin-bottom:4px;">
+							<span><?php esc_html_e('Meta Description', 'seo-web-analytics'); ?></span>
+							<span id="swa-blog-meta-desc-len" style="font-family:var(--swa-font-mono);font-weight:500;">0/160</span>
+						</label>
+						<input type="text" id="swa-blog-meta-desc" style="width:100%;height:36px;padding:0 10px;border:1px solid var(--swa-color-border);border-radius:6px;" />
+					</div>
+				</div>
+
+				<div style="margin-bottom:12px;">
+					<label for="swa-blog-excerpt" style="display:block;font-weight:600;font-size:12.5px;margin-bottom:4px;"><?php esc_html_e('Tóm tắt (Excerpt)', 'seo-web-analytics'); ?></label>
+					<textarea id="swa-blog-excerpt" rows="2" style="width:100%;padding:8px 10px;border:1px solid var(--swa-color-border);border-radius:6px;"></textarea>
+				</div>
+
+				<div style="margin-bottom:12px;">
+					<label style="display:block;font-weight:600;font-size:12.5px;margin-bottom:6px;"><?php esc_html_e('Nội dung bài viết', 'seo-web-analytics'); ?></label>
+					<div id="swa-blog-preview" contenteditable="true"
+						style="min-height:360px;max-height:580px;overflow:auto;padding:16px 20px;border:1px solid var(--swa-color-border);border-radius:8px;background:#fff;line-height:1.65;font-size:14px;"></div>
+					<textarea id="swa-blog-html" rows="18"
+						style="display:none;width:100%;padding:12px;border:1px solid var(--swa-color-border);border-radius:8px;font-family:var(--swa-font-mono);font-size:12px;"></textarea>
+				</div>
+
+				<div style="margin-bottom:4px;">
+					<span class="swa-subtitle" style="margin:0;">
+						<?php esc_html_e('Lưu ý: Mục FAQ được tạo sẵn dạng câu hỏi trong bài viết để bạn chuyển sang Rank Math FAQ Block (Rank Math tự sinh FAQPage Schema).', 'seo-web-analytics'); ?>
+					</span>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * AJAX: Generate blog draft via Gemini AI from Focus Keyword.
+	 */
+	public static function ajax_generate_blog_ai(): void
+	{
+		check_ajax_referer('swa_admin_nonce', 'nonce');
+		if (!current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => __('Unauthorized', 'seo-web-analytics')), 403);
+		}
+
+		$site_id = isset($_POST['site_id']) ? absint($_POST['site_id']) : 0;
+		$focus_kw = isset($_POST['focus_keyword']) ? sanitize_text_field(wp_unslash($_POST['focus_keyword'])) : '';
+		$options = array(
+			'language' => isset($_POST['language']) ? sanitize_text_field(wp_unslash($_POST['language'])) : 'vi',
+			'length' => isset($_POST['length']) ? sanitize_text_field(wp_unslash($_POST['length'])) : 'medium',
+			'tone' => isset($_POST['tone']) ? sanitize_text_field(wp_unslash($_POST['tone'])) : '',
+			'extra_notes' => isset($_POST['extra_notes']) ? sanitize_textarea_field(wp_unslash($_POST['extra_notes'])) : '',
+		);
+
+		$res = SWA_Blog::generate_draft($site_id, $focus_kw, $options);
+		if (is_wp_error($res)) {
+			wp_send_json_error(array('message' => $res->get_error_message()));
+		}
+
+		wp_send_json_success($res);
+	}
+
+	/**
+	 * AJAX: Publish or save draft blog post to WordPress (local or remote).
+	 */
+	public static function ajax_publish_blog_post(): void
+	{
+		check_ajax_referer('swa_admin_nonce', 'nonce');
+		if (!current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => __('Unauthorized', 'seo-web-analytics')), 403);
+		}
+
+		$site_id = isset($_POST['site_id']) ? absint($_POST['site_id']) : 0;
+		$payload = array(
+			'focus_keyword' => isset($_POST['focus_keyword']) ? sanitize_text_field(wp_unslash($_POST['focus_keyword'])) : '',
+			'title' => isset($_POST['title']) ? sanitize_text_field(wp_unslash($_POST['title'])) : '',
+			'slug' => isset($_POST['slug']) ? sanitize_title(wp_unslash($_POST['slug'])) : '',
+			'seo_title' => isset($_POST['seo_title']) ? sanitize_text_field(wp_unslash($_POST['seo_title'])) : '',
+			'meta_description' => isset($_POST['meta_description']) ? sanitize_text_field(wp_unslash($_POST['meta_description'])) : '',
+			'excerpt' => isset($_POST['excerpt']) ? sanitize_textarea_field(wp_unslash($_POST['excerpt'])) : '',
+			'content_html' => isset($_POST['content_html']) ? wp_unslash($_POST['content_html']) : '',
+			'status' => isset($_POST['status']) ? sanitize_text_field(wp_unslash($_POST['status'])) : 'draft',
+		);
+
+		$res = SWA_Blog::publish_post($site_id, $payload);
+		if (is_wp_error($res)) {
+			wp_send_json_error(array('message' => $res->get_error_message()));
+		}
+
 		wp_send_json_success($res);
 	}
 }

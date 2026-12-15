@@ -2880,5 +2880,211 @@
 	$(document).on('click', '#swa-export-exec-pdf-btn', openExecutivePdfReport);
 	$(document).on('click', '#swa-export-exec-csv-btn', downloadExecutiveCsv);
 
+	// Tab 10: AI Blog Writer & Auto-Publisher
+	let blogHtmlMode = false;
+	const updateBlogCounters = () => {
+		const stLen = ($('#swa-blog-seo-title').val() || '').length;
+		const mdLen = ($('#swa-blog-meta-desc').val() || '').length;
+		$('#swa-blog-seo-title-len').text(`${stLen}/60`).css('color', stLen > 60 ? '#dc2626' : '#059669');
+		$('#swa-blog-meta-desc-len').text(`${mdLen}/160`).css('color', mdLen > 160 ? '#dc2626' : '#059669');
+
+		const rawHtml = blogHtmlMode ? ($('#swa-blog-html').val() || '') : ($('#swa-blog-preview').html() || '');
+		const plain = $('<div>').html(rawHtml).text().trim();
+		const words = plain ? plain.split(/\s+/).length : 0;
+		$('#swa-blog-word-count').text(`Độ dài hiện tại: ${fmtNum(words)} từ`);
+	};
+
+	$(document).on('input', '#swa-blog-seo-title, #swa-blog-meta-desc, #swa-blog-html, #swa-blog-preview', updateBlogCounters);
+
+	$(document).on('click', '#swa-blog-toggle-mode', function () {
+		blogHtmlMode = !blogHtmlMode;
+		if (blogHtmlMode) {
+			$('#swa-blog-html').val($('#swa-blog-preview').html()).show();
+			$('#swa-blog-preview').hide();
+			$(this).find('span').text('Chế độ Xem trước');
+		} else {
+			$('#swa-blog-preview').html($('#swa-blog-html').val()).show();
+			$('#swa-blog-html').hide();
+			$(this).find('span').text('Chế độ HTML');
+		}
+		updateBlogCounters();
+	});
+
+	$(document).on('click', '#swa-blog-gen-btn', function () {
+		const fk = ($('#swa-blog-fk').val() || '').trim();
+		if (!fk) {
+			showNotice('Vui lòng nhập Focus Keyword trước khi tạo bài.', 'error');
+			return;
+		}
+		const $btn = $(this);
+		$btn.prop('disabled', true).find('span').text('Đang phân tích SERP & viết bài...');
+		$('#swa-blog-gen-status').text('Bước 1: Search Internet phân tích SERP, Search Intent & nhu cầu khách hàng → Bước 2: Viết bài chuẩn Outline (15–30 giây)...');
+		$('#swa-blog-publish-result').hide();
+		$('#swa-blog-brief-box').hide();
+
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_generate_blog_ai',
+			nonce: swaAdmin.nonce,
+			site_id: $('#swa-site-filter').val() || 0,
+			focus_keyword: fk,
+			language: 'en',
+			length: $('#swa-blog-length').val() || 'medium',
+			tone: $('#swa-blog-tone').val() || '',
+			extra_notes: ($('#swa-blog-notes').val() || '').trim()
+		}).done((res) => {
+			$btn.prop('disabled', false).find('span').text('Tạo bài bằng Gemini AI');
+			if (!res.success) {
+				$('#swa-blog-gen-status').text('');
+				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+				return;
+			}
+			const d = res.data || {};
+			const b = d.brief || {};
+			if (b && (b.search_intent || (b.winning_outline && b.winning_outline.length))) {
+				const blogTypeLabels = {
+					destination_guide: 'Hướng dẫn Điểm đến',
+					ticket_price: 'Giá vé Địa điểm',
+					food_guide: 'Cẩm nang Ẩm thực',
+					event_guide: 'Lễ hội & Sự kiện',
+					weather_guide: 'Thời tiết & Mùa đi',
+					activities_guide: 'Hoạt động & Lịch trình'
+				};
+				const typeVi = blogTypeLabels[b.blog_type] || 'Hướng dẫn Điểm đến';
+				const needsHtml = Array.isArray(b.reader_needs) && b.reader_needs.length ? b.reader_needs.map((n) => `<li>${escHtml(n)}</li>`).join('') : '';
+				const gapsHtml = Array.isArray(b.serp_gaps) && b.serp_gaps.length ? b.serp_gaps.map((g) => `<li>${escHtml(g)}</li>`).join('') : '';
+				const factsHtml = Array.isArray(b.verified_facts) && b.verified_facts.length ? b.verified_facts.map((f) => `<li>${escHtml(f)}</li>`).join('') : '';
+				const eeatHtml = Array.isArray(b.eeat_signals) && b.eeat_signals.length ? b.eeat_signals.map((e) => `<li>${escHtml(e)}</li>`).join('') : '';
+				const secKwHtml = Array.isArray(b.secondary_keywords) && b.secondary_keywords.length
+					? b.secondary_keywords.map((k) => `<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;background:#e0f2fe;color:#0369a1;border-radius:999px;font-size:11.5px;font-weight:500;">${escHtml(k)}</span>`).join('')
+					: '';
+				const semKwHtml = Array.isArray(b.semantic_terms) && b.semantic_terms.length
+					? b.semantic_terms.map((k) => `<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;background:#f1f5f9;color:#334155;border-radius:999px;font-size:11.5px;">${escHtml(k)}</span>`).join('')
+					: '';
+
+				const outHtml = Array.isArray(b.winning_outline) && b.winning_outline.length
+					? b.winning_outline.map((o) => {
+						if (o && typeof o === 'object') {
+							const fsBadge = o.fs_target ? '<span style="display:inline-block;padding:1px 6px;margin-left:6px;background:#dcfce7;color:#166534;border-radius:4px;font-size:11px;font-weight:600;">GEO / FS</span>' : '';
+							const fmtBadge = o.format ? `<span style="display:inline-block;padding:1px 6px;margin-left:6px;background:#eef2ff;color:#3730a3;border-radius:4px;font-size:11px;">${escHtml(o.format)}</span>` : '';
+							const purpose = o.purpose_vi ? `<div style="color:#334155;margin-top:2px;">${escHtml(o.purpose_vi)}</div>` : '';
+							const kwNote = o.keyword_note ? `<div style="color:#64748b;font-size:11.5px;margin-top:2px;"><em>Từ khóa:</em> ${escHtml(o.keyword_note)}</div>` : '';
+							return `<li style="margin-bottom:8px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;">
+								<div style="font-weight:600;color:#0f172a;">${escHtml(o.h2 || '')}${fmtBadge}${fsBadge}</div>
+								${purpose}${kwNote}
+							</li>`;
+						}
+						return `<li style="margin-bottom:4px;">${escHtml(o)}</li>`;
+					}).join('')
+					: '';
+
+				const ilHtml = Array.isArray(b.internal_links) && b.internal_links.length
+					? b.internal_links.map((il) => `<li><code style="font-size:11.5px;">${escHtml(il.url || '')}</code>${il.anchor ? ` — <strong>${escHtml(il.anchor)}</strong>` : ''}${il.reason ? ` (${escHtml(il.reason)})` : ''}</li>`).join('')
+					: '<li style="color:#64748b;">Chưa có URL nội bộ phù hợp trong danh sách theo dõi — cần bổ sung thủ công.</li>';
+				const faqHtml = Array.isArray(b.faq_topics) && b.faq_topics.length
+					? b.faq_topics.map((q) => `<li>${escHtml(q)}</li>`).join('')
+					: '';
+				const qfHtml = Array.isArray(b.quick_facts_keys) && b.quick_facts_keys.length
+					? b.quick_facts_keys.map((k) => `<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;border-radius:999px;font-size:11px;font-weight:500;">${escHtml(k)}</span>`).join('')
+					: '';
+				const metaBriefBits = [];
+				if (b.h1_suggestion) metaBriefBits.push(`<strong>H1 gợi ý:</strong> ${escHtml(b.h1_suggestion)}`);
+				if (b.slug_suggestion) metaBriefBits.push(`<strong>Slug:</strong> <code>/${escHtml(b.slug_suggestion)}</code>`);
+				if (b.target_word_count) metaBriefBits.push(`<strong>Độ dài mục tiêu:</strong> ${escHtml(b.target_word_count)}`);
+
+				$('#swa-blog-brief-box').html(`
+					<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;">
+						<span style="font-weight:700;color:#0f172a;font-size:13.5px;">Phân tích SEO &amp; Dàn ý · Loại bài: ${escHtml(typeVi)}</span>
+						${b.serp_format ? `<span style="padding:2px 8px;background:#f1f5f9;color:#1e293b;border:1px solid #cbd5e1;border-radius:999px;font-size:11.5px;font-weight:500;">${escHtml(b.serp_format)}</span>` : ''}
+					</div>
+					${metaBriefBits.length ? `<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:6px;padding:6px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;">${metaBriefBits.join('')}</div>` : ''}
+					${qfHtml ? `<div style="margin-bottom:6px;"><strong>Quick Facts bắt buộc (5 mục):</strong> ${qfHtml}</div>` : ''}
+					${b.search_intent ? `<div style="margin-bottom:4px;"><strong>Ý định tìm kiếm:</strong> ${escHtml(b.search_intent)}</div>` : ''}
+					${b.information_gain ? `<div style="margin-bottom:8px;"><strong>Điểm khác biệt giá trị (Information Gain):</strong> ${escHtml(b.information_gain)}</div>` : ''}
+					${(secKwHtml || semKwHtml) ? `<div style="margin-bottom:10px;">
+						${secKwHtml ? `<div style="margin-bottom:4px;"><strong>Từ khóa phụ (Secondary):</strong> ${secKwHtml}</div>` : ''}
+						${semKwHtml ? `<div><strong>Từ khóa ngữ nghĩa (Semantic):</strong> ${semKwHtml}</div>` : ''}
+					</div>` : ''}
+					<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px;">
+						${needsHtml ? `<div><strong>Nhu cầu khách hàng muốn biết:</strong><ul style="margin:4px 0 0 16px;">${needsHtml}</ul></div>` : ''}
+						${gapsHtml ? `<div><strong>Khoảng trống đối thủ SERP (Topic / Depth / Quality):</strong><ul style="margin:4px 0 0 16px;">${gapsHtml}</ul></div>` : ''}
+						${(factsHtml || eeatHtml) ? `<div>
+							${factsHtml ? `<strong>Dữ kiện xác minh từ Search:</strong><ul style="margin:4px 0 6px 16px;">${factsHtml}</ul>` : ''}
+							${eeatHtml ? `<strong>Tín hiệu E-E-A-T cần có:</strong><ul style="margin:4px 0 0 16px;">${eeatHtml}</ul>` : ''}
+						</div>` : ''}
+					</div>
+					${outHtml ? `<div style="margin-bottom:10px;"><strong>Dàn ý đề xuất (Winning Outline):</strong><ul style="list-style:none;margin:6px 0 0 0;padding:0;">${outHtml}</ul></div>` : ''}
+					<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+						<div><strong>Kế hoạch Internal Link thực tế:</strong><ul style="margin:4px 0 0 16px;">${ilHtml}</ul></div>
+						${faqHtml ? `<div><strong>5 câu hỏi FAQ đề xuất:</strong><ul style="margin:4px 0 0 16px;">${faqHtml}</ul></div>` : ''}
+					</div>
+				`).show();
+			}
+			$('#swa-blog-title').val(d.title || '');
+			$('#swa-blog-slug').val(d.slug || '');
+			$('#swa-blog-seo-title').val(d.seo_title || '');
+			$('#swa-blog-meta-desc').val(d.meta_description || '');
+			$('#swa-blog-excerpt').val(d.excerpt || '');
+			$('#swa-blog-preview').html(d.content_html || '');
+			$('#swa-blog-html').val(d.content_html || '');
+			blogHtmlMode = false;
+			$('#swa-blog-preview').show();
+			$('#swa-blog-html').hide();
+			$('#swa-blog-toggle-mode span').text('Chế độ HTML');
+			$('#swa-blog-editor-card').slideDown(180);
+			$('#swa-blog-gen-status').text('Đã tạo xong bản nháp! Bạn có thể chỉnh sửa trước khi lưu nháp hoặc đăng ngay.');
+			updateBlogCounters();
+		}).fail(() => {
+			$btn.prop('disabled', false).find('span').text('Tạo bài bằng Gemini AI');
+			$('#swa-blog-gen-status').text('');
+			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		});
+	});
+
+	const submitBlogPost = (status) => {
+		const contentHtml = blogHtmlMode ? ($('#swa-blog-html').val() || '') : ($('#swa-blog-preview').html() || '');
+		const $draftBtn = $('#swa-blog-draft-btn');
+		const $pubBtn = $('#swa-blog-publish-btn');
+		$draftBtn.prop('disabled', true);
+		$pubBtn.prop('disabled', true);
+		const $activeBtn = status === 'publish' ? $pubBtn : $draftBtn;
+		const origTxt = $activeBtn.find('span').text();
+		$activeBtn.find('span').text(status === 'publish' ? 'Đang đăng bài...' : 'Đang lưu nháp...');
+
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_publish_blog_post',
+			nonce: swaAdmin.nonce,
+			site_id: $('#swa-site-filter').val() || 0,
+			focus_keyword: ($('#swa-blog-fk').val() || '').trim(),
+			title: ($('#swa-blog-title').val() || '').trim(),
+			slug: ($('#swa-blog-slug').val() || '').trim(),
+			seo_title: ($('#swa-blog-seo-title').val() || '').trim(),
+			meta_description: ($('#swa-blog-meta-desc').val() || '').trim(),
+			excerpt: ($('#swa-blog-excerpt').val() || '').trim(),
+			content_html: contentHtml,
+			status
+		}).done((res) => {
+			$draftBtn.prop('disabled', false);
+			$pubBtn.prop('disabled', false);
+			$activeBtn.find('span').text(origTxt);
+			if (!res.success) {
+				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+				return;
+			}
+			const r = res.data || {};
+			const viewBtn = r.view_url ? `<a href="${escHtml(r.view_url)}" target="_blank" class="swa-btn swa-btn--secondary" style="height:28px;margin-left:8px;text-decoration:none;">Xem bài viết</a>` : '';
+			const editBtn = r.edit_url ? `<a href="${escHtml(r.edit_url)}" target="_blank" class="swa-btn swa-btn--primary" style="height:28px;margin-left:6px;text-decoration:none;">Sửa trong WP-Admin</a>` : '';
+			$('#swa-blog-publish-result').html(`<strong>${escHtml(r.message || 'Thành công!')}</strong>${viewBtn}${editBtn}`).slideDown(150);
+			showNotice(r.message || 'Đã xử lý bài viết thành công!', 'success');
+		}).fail(() => {
+			$draftBtn.prop('disabled', false);
+			$pubBtn.prop('disabled', false);
+			$activeBtn.find('span').text(origTxt);
+			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		});
+	};
+
+	$(document).on('click', '#swa-blog-draft-btn', () => submitBlogPost('draft'));
+	$(document).on('click', '#swa-blog-publish-btn', () => submitBlogPost('publish'));
+
 	$(document).ready(loadDashboard);
 })(jQuery);
