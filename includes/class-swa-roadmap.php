@@ -101,7 +101,7 @@ class SWA_Roadmap {
 			$stage_key = self::classify_action_stage( $act );
 			$stages[ $stage_key ]['tasks'][] = $act;
 			++$stages[ $stage_key ]['total'];
-			if ( 'done' === $act['status'] ) {
+			if ( 'done' === $act['status'] || 'closed' === $act['status'] ) {
 				++$stages[ $stage_key ]['done'];
 			} elseif ( 'in_progress' === $act['status'] ) {
 				++$stages[ $stage_key ]['in_prog'];

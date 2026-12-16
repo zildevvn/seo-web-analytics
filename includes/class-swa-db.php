@@ -652,7 +652,7 @@ class SWA_DB
 		if ($site_id > 0) {
 			return $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT * FROM {$table} WHERE site_id = %d OR site_id = 0 ORDER BY FIELD(status, 'in_progress', 'todo', 'done'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
+					"SELECT * FROM {$table} WHERE site_id = %d OR site_id = 0 ORDER BY FIELD(status, 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
 					$site_id
 				),
 				ARRAY_A
@@ -660,7 +660,7 @@ class SWA_DB
 		}
 
 		return $wpdb->get_results(
-			"SELECT * FROM {$table} ORDER BY FIELD(status, 'in_progress', 'todo', 'done'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
+			"SELECT * FROM {$table} ORDER BY FIELD(status, 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
 			ARRAY_A
 		);
 	}
@@ -678,7 +678,7 @@ class SWA_DB
 		$fields = array(
 			'site_id' => absint($data['site_id'] ?? 0),
 			'priority' => in_array($data['priority'] ?? '', array('P1', 'P2', 'P3', 'P4'), true) ? $data['priority'] : 'P2',
-			'status' => in_array($data['status'] ?? '', array('todo', 'in_progress', 'done'), true) ? $data['status'] : 'todo',
+			'status' => in_array($data['status'] ?? '', array('todo', 'in_progress', 'done', 'closed'), true) ? $data['status'] : 'todo',
 			'title' => sanitize_text_field($data['title'] ?? ''),
 			'evidence' => sanitize_textarea_field($data['evidence'] ?? ''),
 			'target_url' => esc_url_raw($data['target_url'] ?? ''),
@@ -693,6 +693,9 @@ class SWA_DB
 
 		if ('done' === $fields['status']) {
 			$fields['completed_at'] = $now;
+		} elseif ('closed' === $fields['status']) {
+			$existing = $id > 0 ? self::get_action($id) : null;
+			$fields['completed_at'] = !empty($existing['completed_at']) ? $existing['completed_at'] : $now;
 		}
 
 		if ($id > 0) {
@@ -706,19 +709,62 @@ class SWA_DB
 	}
 
 	/**
+	 * Get a single SEO Action Plan task by ID.
+	 */
+	public static function get_action(int $id): ?array
+	{
+		global $wpdb;
+		if ($id <= 0) {
+			return null;
+		}
+		$table = self::actions_table();
+		$row = $wpdb->get_row(
+			$wpdb->prepare("SELECT * FROM {$table} WHERE id = %d LIMIT 1", $id),
+			ARRAY_A
+		);
+		return is_array($row) ? $row : null;
+	}
+
+	/**
 	 * Update task status quickly.
 	 */
 	public static function update_action_status(int $id, string $status): bool
 	{
 		global $wpdb;
-		if (!in_array($status, array('todo', 'in_progress', 'done'), true)) {
+		if (!in_array($status, array('todo', 'in_progress', 'done', 'closed'), true)) {
 			return false;
 		}
 		$now = current_time('mysql');
+		$completed_at = null;
+		if ('done' === $status) {
+			$completed_at = $now;
+		} elseif ('closed' === $status) {
+			$existing = self::get_action($id);
+			$completed_at = !empty($existing['completed_at']) ? $existing['completed_at'] : $now;
+		}
 		$fields = array(
 			'status' => $status,
 			'updated_at' => $now,
-			'completed_at' => 'done' === $status ? $now : null,
+			'completed_at' => $completed_at,
+		);
+		return false !== $wpdb->update(self::actions_table(), $fields, array('id' => $id));
+	}
+
+	/**
+	 * Re-open a task with refreshed diagnosis (cause & solution) after failed post-fix check.
+	 */
+	public static function reopen_action(int $id, string $cause, string $solution, string $status = 'todo'): bool
+	{
+		global $wpdb;
+		if ($id <= 0 || !in_array($status, array('todo', 'in_progress'), true)) {
+			return false;
+		}
+		$fields = array(
+			'status' => $status,
+			'cause' => sanitize_textarea_field($cause),
+			'solution' => sanitize_textarea_field($solution),
+			'completed_at' => null,
+			'updated_at' => current_time('mysql'),
 		);
 		return false !== $wpdb->update(self::actions_table(), $fields, array('id' => $id));
 	}

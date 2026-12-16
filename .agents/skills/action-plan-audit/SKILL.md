@@ -17,4 +17,5 @@ description: End-to-end workflow for generating, verifying, and tracking Tab 04 
    - Batch-crawl site link graph (`3 URLs/batch`, `5s timeout` to prevent 503).
    - Pair low-inbound target URLs (`incoming < 3`) with unlinked relevant source URLs, specifying exact Source URL, paragraph/H2 placement, and single-keyword Anchor Text (split comma-separated keywords).
 4. **Post-Fix Verification Loop**:
-   - On every `Sync Now`, run `evaluate_fixed_tasks_report()` comparing `Baseline` vs `Actual` (including `url_key_events` for conversion tasks) on `done` tasks and classify into `Đạt / Cải thiện`, `Đang theo dõi`, or `Cần kiểm tra lại`.
+   - On every `Sync Now`, run `evaluate_fixed_tasks_report()` comparing `Baseline` vs `Actual` (including `url_key_events` for conversion tasks) on `done` tasks and classify into `Đạt / Cải thiện`, `Đang theo dõi` (including `Đang chờ dữ liệu` during the minimum 7-day observation warmup), or `Cần kiểm tra lại`.
+   - Enforce a 7-day minimum observation window (`days_since < 7`) in `evaluate_single_fixed_task()` (`is_observing=true`, `score=null`, no "Đóng task" / "Quét làm lại" buttons) and a 14-day full evaluation window before failing non-regressing tasks.

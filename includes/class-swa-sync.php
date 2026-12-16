@@ -763,7 +763,7 @@ class SWA_Sync
 				$force_kw_fix  = !empty($task['_force_kw_fix']);
 				$missing_rc_fix = ('in_progress' === $ex['status']) && (false === mb_strpos((string) ($ex['solution'] ?? ''), 'Bổ sung theo lỗi đã xác minh'));
 				unset($task['_force_kw_fix']);
-				if (('todo' === $ex['status'] || (($force_kw_fix || $missing_rc_fix) && 'done' !== $ex['status'])) && !empty($ex['id'])) {
+				if (('todo' === $ex['status'] || (($force_kw_fix || $missing_rc_fix) && !in_array($ex['status'], array('done', 'closed'), true))) && !empty($ex['id'])) {
 					if (!empty($task['target_url'])) {
 						$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
 						$task['cause'] = $rc_res['cause'];
@@ -1360,7 +1360,7 @@ class SWA_Sync
 			$ex_st = (string) ($ex_row['status'] ?? '');
 			$ex_url = trim((string) ($ex_row['target_url'] ?? ''));
 			$ex_title = (string) ($ex_row['title'] ?? '');
-			if ($ex_id <= 0 || 'done' === $ex_st || '' === $ex_url || isset($touched_ids[$ex_id])) {
+			if ($ex_id <= 0 || in_array($ex_st, array('done', 'closed'), true) || '' === $ex_url || isset($touched_ids[$ex_id])) {
 				continue;
 			}
 			if (false !== mb_strpos($ex_title, '[Internal Link]')) {
@@ -1764,6 +1764,331 @@ class SWA_Sync
 	}
 
 	/**
+	 * Map a 0-100 post-fix score (or null when unmeasured) to a single Verdict Grade (A/B/C/D/F/—),
+	 * matching lib/seo-audit-skill/src/verdict.ts.
+	 */
+	public static function score_to_grade( ?int $score ): string {
+		if ( null === $score ) {
+			return '—';
+		}
+		if ( $score >= 90 ) {
+			return 'A';
+		}
+		if ( $score >= 80 ) {
+			return 'B';
+		}
+		if ( $score >= 70 ) {
+			return 'C';
+		}
+		if ( $score >= 50 ) {
+			return 'D';
+		}
+		return 'F';
+	}
+
+	/**
+	 * Evaluate a single completed ('done') task against fresh GSC/GA4 metrics using objective
+	 * 100-point criteria (inspired by lib/seo-audit-skill verdict.ts & lib/claude-seo seo-drift / seo-google).
+	 */
+	public static function evaluate_single_fixed_task( array $tk, ?array $lp, ?array $qrow, int $now_ts = 0 ): array {
+		$now_ts = $now_ts > 0 ? $now_ts : ( function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : time() );
+		$base   = json_decode( (string) ( $tk['baseline_json'] ?? '' ), true );
+		if ( ! is_array( $base ) ) {
+			$base = array();
+		}
+
+		$target_url   = (string) ( $tk['target_url'] ?? '' );
+		$target_query = trim( (string) ( $tk['target_query'] ?? '' ) );
+		$title_str    = (string) ( $tk['title'] ?? '' );
+		$is_q_task    = '' !== $target_query && 'url' !== ( $base['scope'] ?? '' ) && false === mb_strpos( $title_str, '[Internal Link]' ) && false === mb_strpos( $title_str, '[CRO/SXO]' );
+		$is_cro_task  = false !== mb_strpos( $title_str, '[CRO/SXO]' ) || false !== mb_strpos( $title_str, 'chuyển đổi' );
+
+		$completed_ts = ! empty( $tk['completed_at'] ) ? strtotime( (string) $tk['completed_at'] ) : false;
+		if ( false === $completed_ts || $completed_ts <= 0 ) {
+			$completed_ts = ! empty( $tk['updated_at'] ) ? strtotime( (string) $tk['updated_at'] ) : false;
+		}
+		if ( false === $completed_ts || $completed_ts <= 0 ) {
+			$completed_ts = $now_ts;
+		}
+		$days_since       = max( 0, (int) floor( ( $now_ts - $completed_ts ) / DAY_IN_SECONDS ) );
+		$obs_min_days     = 7;
+		$eval_window_days = 14;
+		$is_observing     = ( $days_since < $obs_min_days );
+		$days_remaining   = $is_observing
+			? ( $obs_min_days - $days_since )
+			: ( $days_since < $eval_window_days ? ( $eval_window_days - $days_since ) : 0 );
+
+		$verdict           = 'monitoring';
+		$score             = null;
+		$summary_str       = 'Đang theo dõi dữ liệu sau fix';
+		$criteria_label    = 'Đạt ≥ 70đ (A/B/C) & có ≥ 1 KPI tăng trưởng, không suy giảm nghiêm trọng';
+		$criteria_checks   = array();
+		$severe_regression = false;
+		$primary_improved  = false;
+
+		if ( $is_q_task ) {
+			$criteria_label = 'Query Scope (≥70đ): Pos -1.0 bậc (40đ) + Clicks +10% (35đ) + GA4 ổn định (25đ)';
+			$b_pos          = (float) ( $base['query_position'] ?? $base['position'] ?? 0 );
+			$b_clk          = (int) ( $base['query_clicks'] ?? $base['clicks'] ?? 0 );
+			$b_ses          = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
+			$b_conv         = (int) ( $base['url_key_events'] ?? 0 );
+
+			$a_pos  = $qrow ? round( (float) $qrow['curr_position'], 1 ) : null;
+			$a_clk  = $qrow ? (int) $qrow['curr_clicks'] : null;
+			$a_ses  = $lp ? (int) $lp['curr_sessions'] : null;
+			$a_conv = $lp ? (int) ( $lp['curr_key_events'] ?? 0 ) : null;
+
+			$pos_txt     = ( null !== $a_pos && $a_pos > 0 ) ? "{$b_pos} → {$a_pos}" : "{$b_pos} → Chưa có";
+			$clk_txt     = ( null !== $a_clk ) ? "{$b_clk} → {$a_clk}" : "{$b_clk} → Chưa có";
+			$summary_str = "Query Pos: {$pos_txt} | Query Clicks: {$clk_txt}";
+
+			if ( $qrow || $lp ) {
+				// 1. Query Position (40 pts).
+				$pos_pts    = 0;
+				$pos_passed = false;
+				if ( null !== $a_pos && $a_pos > 0 && ( ( $b_pos > 0 && $a_pos <= $b_pos - 1.0 ) || $a_pos <= 3.0 || ( 0.0 === $b_pos && $a_pos <= 10.0 ) ) ) {
+					$pos_pts    = 40;
+					$pos_passed = true;
+				} elseif ( null !== $a_pos && $a_pos > 0 && ( 0.0 === $b_pos || $a_pos <= $b_pos + 1.5 ) ) {
+					$pos_pts = 20;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Vị trí Từ khóa (40đ)',
+					'passed' => $pos_passed ? true : ( $pos_pts > 0 ? null : false ),
+					'detail' => $pos_txt . ' (Chuẩn: ≤ -1.0 bậc hoặc Top 3)',
+				);
+
+				// 2. Query Clicks (35 pts).
+				$clk_pts    = 0;
+				$clk_passed = false;
+				$clk_target = $b_clk < 10 ? $b_clk + 1 : (int) ceil( $b_clk * 1.1 );
+				if ( null !== $a_clk && $a_clk >= $clk_target && $a_clk > $b_clk ) {
+					$clk_pts    = 35;
+					$clk_passed = true;
+				} elseif ( null !== $a_clk && ( $a_clk >= $b_clk || ( $b_clk >= 5 && $a_clk >= (int) floor( $b_clk * 0.85 ) ) ) ) {
+					$clk_pts = 18;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Clicks Từ khóa (35đ)',
+					'passed' => $clk_passed ? true : ( $clk_pts > 0 ? null : false ),
+					'detail' => $clk_txt . ' (Chuẩn: ≥ ' . $clk_target . ')',
+				);
+
+				// 3. URL GA4 Support (25 pts).
+				$ga_pts    = 15;
+				$ga_passed = null;
+				$ga_detail = 'Chưa có dữ liệu GA4 URL';
+				if ( $lp ) {
+					if ( $a_ses >= $b_ses && $a_conv >= $b_conv ) {
+						$ga_pts    = 25;
+						$ga_passed = true;
+					} elseif ( $a_ses >= (int) floor( $b_ses * 0.8 ) && $a_conv >= $b_conv ) {
+						$ga_pts    = 15;
+						$ga_passed = null;
+					} else {
+						$ga_pts    = 0;
+						$ga_passed = false;
+					}
+					$ga_detail = "Sessions {$b_ses} → {$a_ses}, Conv {$b_conv} → {$a_conv}";
+				}
+				$criteria_checks[] = array(
+					'label'  => 'GA4 URL Hỗ trợ (25đ)',
+					'passed' => $ga_passed,
+					'detail' => $ga_detail,
+				);
+
+				$score             = $pos_pts + $clk_pts + $ga_pts;
+				$severe_regression = ( $b_pos > 0 && ( null === $a_pos || $a_pos > $b_pos + 1.5 ) )
+					|| ( $b_clk >= 5 && null !== $a_clk && $a_clk < (int) floor( $b_clk * 0.8 ) );
+				$primary_improved  = $pos_passed || $clk_passed || ( $lp && ( $a_ses > $b_ses || $a_conv > $b_conv ) );
+			} else {
+				$criteria_checks[] = array(
+					'label'  => 'Dữ liệu GSC/GA4',
+					'passed' => false,
+					'detail' => 'Chưa ghi nhận dữ liệu cho cặp Query|URL sau fix',
+				);
+			}
+		} elseif ( $lp ) {
+			$b_clk  = (int) ( $base['url_clicks'] ?? $base['clicks'] ?? 0 );
+			$b_ses  = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
+			$b_pos  = (float) ( $base['url_position'] ?? $base['position'] ?? 0 );
+			$b_conv = (int) ( $base['url_key_events'] ?? 0 );
+
+			$a_clk  = (int) $lp['curr_clicks'];
+			$a_ses  = (int) $lp['curr_sessions'];
+			$a_pos  = round( (float) $lp['curr_position'], 1 );
+			$a_conv = (int) ( $lp['curr_key_events'] ?? 0 );
+
+			$conv_part   = ( $is_cro_task || $b_conv > 0 || $a_conv > 0 ) ? " | Conv: {$b_conv} → {$a_conv}" : '';
+			$summary_str = "URL Clicks: {$b_clk} → {$a_clk} | Org. Sessions: {$b_ses} → {$a_ses}{$conv_part}";
+
+			if ( $is_cro_task ) {
+				$criteria_label = 'CRO/SXO Scope (≥70đ): Conv tăng (45đ) + Sessions +10% (30đ) + Clicks/Pos (25đ)';
+
+				// 1. Key Events / Conversions (45 pts).
+				$conv_pts    = 0;
+				$conv_passed = false;
+				if ( $a_conv > $b_conv ) {
+					$conv_pts    = 45;
+					$conv_passed = true;
+				} elseif ( $a_conv === $b_conv && ( $b_conv > 0 || $days_since < 14 ) ) {
+					$conv_pts = $b_conv > 0 ? 22 : 15;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Chuyển đổi / Key Events (45đ)',
+					'passed' => $conv_passed ? true : ( $conv_pts > 0 ? null : false ),
+					'detail' => "{$b_conv} → {$a_conv} (Chuẩn: > {$b_conv})",
+				);
+
+				// 2. Organic Sessions (30 pts).
+				$ses_pts    = 0;
+				$ses_passed = false;
+				$ses_target = $b_ses < 10 ? $b_ses + 1 : (int) ceil( $b_ses * 1.1 );
+				if ( $a_ses >= $ses_target && $a_ses > $b_ses ) {
+					$ses_pts    = 30;
+					$ses_passed = true;
+				} elseif ( $a_ses >= (int) floor( $b_ses * 0.85 ) ) {
+					$ses_pts = 15;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Organic Sessions (30đ)',
+					'passed' => $ses_passed ? true : ( $ses_pts > 0 ? null : false ),
+					'detail' => "{$b_ses} → {$a_ses} (Chuẩn: ≥ {$ses_target})",
+				);
+
+				// 3. Clicks / Avg Pos (25 pts).
+				$cp_pts    = 0;
+				$cp_passed = false;
+				if ( $a_clk > $b_clk || ( $b_pos > 0 && $a_pos > 0 && $a_pos <= $b_pos - 1.0 ) ) {
+					$cp_pts    = 25;
+					$cp_passed = true;
+				} elseif ( $a_clk >= (int) floor( $b_clk * 0.85 ) && ( 0.0 === $b_pos || ( $a_pos > 0 && $a_pos <= $b_pos + 1.5 ) ) ) {
+					$cp_pts = 13;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Clicks & Vị trí URL (25đ)',
+					'passed' => $cp_passed ? true : ( $cp_pts > 0 ? null : false ),
+					'detail' => "Clicks {$b_clk} → {$a_clk}, Pos {$b_pos} → {$a_pos}",
+				);
+
+				$score             = $conv_pts + $ses_pts + $cp_pts;
+				$severe_regression = ( $a_conv < $b_conv )
+					|| ( $b_ses >= 10 && $a_ses < (int) floor( $b_ses * 0.8 ) );
+				$primary_improved  = $conv_passed || $ses_passed || $cp_passed;
+			} else {
+				$criteria_label = 'URL Scope (≥70đ): Clicks +10% (35đ) + Pos -1.0 bậc (35đ) + Sessions/Conv (30đ)';
+
+				// 1. URL Clicks (35 pts).
+				$clk_pts    = 0;
+				$clk_passed = false;
+				$clk_target = $b_clk < 10 ? $b_clk + 1 : (int) ceil( $b_clk * 1.1 );
+				if ( $a_clk >= $clk_target && $a_clk > $b_clk ) {
+					$clk_pts    = 35;
+					$clk_passed = true;
+				} elseif ( $a_clk >= (int) floor( $b_clk * 0.85 ) ) {
+					$clk_pts = 18;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'URL Clicks (35đ)',
+					'passed' => $clk_passed ? true : ( $clk_pts > 0 ? null : false ),
+					'detail' => "{$b_clk} → {$a_clk} (Chuẩn: ≥ {$clk_target})",
+				);
+
+				// 2. URL Avg Position (35 pts).
+				$pos_pts    = 0;
+				$pos_passed = false;
+				if ( $a_pos > 0 && ( ( $b_pos > 0 && $a_pos <= $b_pos - 1.0 ) || $a_pos <= 5.0 ) ) {
+					$pos_pts    = 35;
+					$pos_passed = true;
+				} elseif ( $a_pos > 0 && ( 0.0 === $b_pos || $a_pos <= $b_pos + 1.5 ) ) {
+					$pos_pts = 18;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Vị trí TB URL (35đ)',
+					'passed' => $pos_passed ? true : ( $pos_pts > 0 ? null : false ),
+					'detail' => "{$b_pos} → {$a_pos} (Chuẩn: ≤ -1.0 bậc hoặc Top 5)",
+				);
+
+				// 3. Organic Sessions & Conversions (30 pts).
+				$sc_pts    = 0;
+				$sc_passed = false;
+				if ( $a_ses > $b_ses || $a_conv > $b_conv ) {
+					$sc_pts    = 30;
+					$sc_passed = true;
+				} elseif ( $a_ses >= (int) floor( $b_ses * 0.85 ) && $a_conv >= $b_conv ) {
+					$sc_pts = 15;
+				}
+				$criteria_checks[] = array(
+					'label'  => 'Sessions & Conv (30đ)',
+					'passed' => $sc_passed ? true : ( $sc_pts > 0 ? null : false ),
+					'detail' => "Sessions {$b_ses} → {$a_ses}, Conv {$b_conv} → {$a_conv}",
+				);
+
+				$score             = $clk_pts + $pos_pts + $sc_pts;
+				$severe_regression = ( $b_pos > 0 && $a_pos > $b_pos + 1.5 )
+					|| ( $b_clk >= 10 && $a_clk < (int) floor( $b_clk * 0.8 ) )
+					|| ( $b_ses >= 10 && $a_ses < (int) floor( $b_ses * 0.8 ) );
+				$primary_improved  = $clk_passed || $pos_passed || $sc_passed;
+			}
+		} else {
+			$criteria_checks[] = array(
+				'label'  => 'Dữ liệu GSC/GA4',
+				'passed' => false,
+				'detail' => 'Chưa tìm thấy dữ liệu đo lường cho URL mục tiêu',
+			);
+		}
+
+		if ( $is_observing ) {
+			// Task was just completed (< 7 days): respect minimum observation window before pass/fail scoring.
+			$score             = null;
+			$verdict           = 'monitoring';
+			$severe_regression = false;
+			$primary_improved  = false;
+			foreach ( $criteria_checks as &$chk ) {
+				$chk['passed'] = null;
+			}
+			unset( $chk );
+		} elseif ( null !== $score ) {
+			if ( $severe_regression ) {
+				$verdict = 'declined';
+			} elseif ( $score >= 70 && $primary_improved ) {
+				$verdict = 'improved';
+			} elseif ( $days_since >= $eval_window_days ) {
+				$verdict = 'declined';
+			} else {
+				$verdict = 'monitoring';
+			}
+		} elseif ( $days_since >= $eval_window_days ) {
+			$verdict = 'declined';
+		}
+
+		$grade        = self::score_to_grade( $score );
+		$needs_rework = ! $is_observing && ( 'declined' === $verdict );
+		$can_close    = ! $is_observing && ( 'improved' === $verdict );
+
+		return array(
+			'id'               => (int) ( $tk['id'] ?? 0 ),
+			'priority'         => (string) ( $tk['priority'] ?? 'P2' ),
+			'title'            => $title_str,
+			'target_url'       => $target_url,
+			'target_query'     => $target_query,
+			'completed_at'     => ! empty( $tk['completed_at'] ) ? $tk['completed_at'] : ( $tk['updated_at'] ?? '' ),
+			'days_since'       => $days_since,
+			'is_observing'     => $is_observing,
+			'observation_days' => $obs_min_days,
+			'days_remaining'   => $days_remaining,
+			'verdict'          => $verdict,
+			'score'            => $score,
+			'grade'            => $grade,
+			'criteria_label'   => $criteria_label,
+			'criteria_checks'  => $criteria_checks,
+			'needs_rework'     => $needs_rework,
+			'can_close'        => $can_close,
+			'summary'          => $summary_str,
+		);
+	}
+
+	/**
 	 * Evaluate all completed ('done') Action Plan tasks against fresh GSC/GA4 metrics
 	 * (keeping strict Query vs URL scope separation) and persist report snapshot.
 	 */
@@ -1786,8 +2111,8 @@ class SWA_Sync
 			$lp_by_path[ self::normalize_path( (string) ( $lk['url'] ?? $lk['path'] ?? '/' ) ) ] = $lk;
 		}
 
-		$raw_queries  = SWA_DB::get_site_queries( $site_id, $days );
-		$q_by_pair    = array();
+		$raw_queries = SWA_DB::get_site_queries( $site_id, $days );
+		$q_by_pair   = array();
 		foreach ( $raw_queries as $qr ) {
 			$qp = self::normalize_path( (string) ( $qr['page_url'] ?? '/' ) );
 			$qk = mb_strtolower( trim( (string) ( $qr['query'] ?? '' ) ) ) . '|' . $qp;
@@ -1798,94 +2123,38 @@ class SWA_Sync
 
 		$items      = array();
 		$improved   = 0;
+		$observing  = 0;
 		$monitoring = 0;
 		$declined   = 0;
 
 		foreach ( $done_tasks as $tk ) {
-			$base = json_decode( (string) ( $tk['baseline_json'] ?? '' ), true );
-			if ( ! is_array( $base ) ) {
-				$base = array();
-			}
-
 			$target_url   = (string) ( $tk['target_url'] ?? '' );
 			$target_query = trim( (string) ( $tk['target_query'] ?? '' ) );
 			$norm_p       = '' !== $target_url ? self::normalize_path( $target_url ) : '';
 			$lp           = '' !== $norm_p ? ( $lp_by_path[ $norm_p ] ?? null ) : null;
-			$is_q_task    = '' !== $target_query && 'url' !== ( $base['scope'] ?? '' ) && false === mb_strpos( (string) $tk['title'], '[Internal Link]' ) && false === mb_strpos( (string) $tk['title'], '[CRO/SXO]' );
+			$qk           = mb_strtolower( $target_query ) . '|' . $norm_p;
+			$qrow         = ( '' !== $target_query && '' !== $norm_p ) ? ( $q_by_pair[ $qk ] ?? null ) : null;
 
-			$completed_ts = ! empty( $tk['completed_at'] ) ? strtotime( (string) $tk['completed_at'] ) : strtotime( (string) ( $tk['updated_at'] ?? 'now' ) );
-			$days_since   = max( 0, (int) floor( ( time() - $completed_ts ) / DAY_IN_SECONDS ) );
+			$item = self::evaluate_single_fixed_task( $tk, $lp, $qrow );
 
-			$verdict     = 'monitoring';
-			$summary_str = 'Đang theo dõi dữ liệu sau fix';
-
-			if ( $is_q_task ) {
-				$qk      = mb_strtolower( $target_query ) . '|' . $norm_p;
-				$qrow    = $q_by_pair[ $qk ] ?? null;
-				$b_pos   = (float) ( $base['query_position'] ?? $base['position'] ?? 0 );
-				$b_clk   = (int) ( $base['query_clicks'] ?? $base['clicks'] ?? 0 );
-				$a_pos   = $qrow ? round( (float) $qrow['curr_position'], 1 ) : null;
-				$a_clk   = $qrow ? (int) $qrow['curr_clicks'] : null;
-
-				$pos_txt = ( null !== $a_pos && $a_pos > 0 ) ? "{$b_pos} → {$a_pos}" : "{$b_pos} → Chưa có";
-				$clk_txt = ( null !== $a_clk ) ? "{$b_clk} → {$a_clk}" : "{$b_clk} → Chưa có";
-				$summary_str = "Query Pos: {$pos_txt} | Query Clicks: {$clk_txt}";
-
-				$pos_better = ( null !== $a_pos && $a_pos > 0 && ( 0.0 === $b_pos || $a_pos <= $b_pos - 1.0 ) );
-				$clk_better = ( null !== $a_clk && $a_clk > $b_clk );
-				$pos_worse  = ( null !== $a_pos && $b_pos > 0 && $a_pos > $b_pos + 1.5 );
-
-				if ( $pos_better || $clk_better ) {
-					$verdict = 'improved';
-				} elseif ( $pos_worse || ( $days_since >= 14 && ! $pos_better && ! $clk_better ) ) {
-					$verdict = 'declined';
-				}
-			} elseif ( $lp ) {
-				$b_clk  = (int) ( $base['url_clicks'] ?? $base['clicks'] ?? 0 );
-				$b_ses  = (int) ( $base['url_sessions'] ?? $base['sessions'] ?? 0 );
-				$b_pos  = (float) ( $base['url_position'] ?? $base['position'] ?? 0 );
-				$b_conv = (int) ( $base['url_key_events'] ?? 0 );
-
-				$a_clk  = (int) $lp['curr_clicks'];
-				$a_ses  = (int) $lp['curr_sessions'];
-				$a_pos  = round( (float) $lp['curr_position'], 1 );
-				$a_conv = (int) ( $lp['curr_key_events'] ?? 0 );
-
-				$is_cro_task = false !== mb_strpos( (string) $tk['title'], '[CRO/SXO]' ) || false !== mb_strpos( (string) $tk['title'], 'chuyển đổi' );
-				$conv_part   = ( $is_cro_task || $b_conv > 0 || $a_conv > 0 ) ? " | Conv: {$b_conv} → {$a_conv}" : '';
-				$summary_str = "URL Clicks: {$b_clk} → {$a_clk} | Org. Sessions: {$b_ses} → {$a_ses}{$conv_part}";
-				if ( $a_conv > $b_conv || $a_clk > $b_clk || $a_ses > $b_ses || ( $b_pos > 0 && $a_pos > 0 && $a_pos <= $b_pos - 1.0 ) ) {
-					$verdict = 'improved';
-				} elseif ( ( $a_clk < $b_clk && $a_ses < $b_ses && $a_conv <= $b_conv ) || ( $days_since >= 14 && $a_clk <= $b_clk && $a_ses <= $b_ses && $a_conv <= $b_conv ) ) {
-					$verdict = 'declined';
-				}
-			}
-
-			if ( 'improved' === $verdict ) {
+			if ( ! empty( $item['is_observing'] ) ) {
+				++$observing;
+			} elseif ( 'improved' === $item['verdict'] ) {
 				++$improved;
-			} elseif ( 'declined' === $verdict ) {
+			} elseif ( 'declined' === $item['verdict'] ) {
 				++$declined;
 			} else {
 				++$monitoring;
 			}
 
-			$items[] = array(
-				'id'           => (int) $tk['id'],
-				'priority'     => $tk['priority'],
-				'title'        => $tk['title'],
-				'target_url'   => $target_url,
-				'target_query' => $target_query,
-				'completed_at' => $tk['completed_at'] ?: $tk['updated_at'],
-				'days_since'   => $days_since,
-				'verdict'      => $verdict,
-				'summary'      => $summary_str,
-			);
+			$items[] = $item;
 		}
 
 		$report = array(
 			'evaluated_at' => current_time( 'mysql' ),
 			'total'        => count( $items ),
 			'improved'     => $improved,
+			'observing'    => $observing,
 			'monitoring'   => $monitoring,
 			'declined'     => $declined,
 			'items'        => $items,
@@ -1894,6 +2163,102 @@ class SWA_Sync
 		update_post_meta( $site_id, '_swa_post_fix_report', wp_slash( wp_json_encode( $report, JSON_UNESCAPED_UNICODE ) ) );
 
 		return $report;
+	}
+
+	/**
+	 * Re-scan live HTML/CRO/Keyword-Mapping diagnostics for a completed task that failed
+	 * post-fix measurement criteria, update its cause & solution, and reopen it to 'todo'.
+	 */
+	public static function rescan_and_reopen_action( int $action_id, int $days = 28 ): array {
+		$task = SWA_DB::get_action( $action_id );
+		if ( ! $task ) {
+			return array(
+				'ok'      => false,
+				'message' => __( 'Không tìm thấy nhiệm vụ cần quét lại.', 'seo-web-analytics' ),
+			);
+		}
+
+		$site_id    = (int) ( $task['site_id'] ?? 0 );
+		$end_date   = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$start_date = gmdate( 'Y-m-d', strtotime( "-{$days} days" ) );
+		$prev_end   = gmdate( 'Y-m-d', strtotime( $start_date . ' -1 day' ) );
+		$prev_start = gmdate( 'Y-m-d', strtotime( $prev_end . ' -' . ( $days - 1 ) . ' days' ) );
+
+		$links         = SWA_DB::get_links_performance( $site_id, $start_date, $end_date, $prev_start, $prev_end );
+		$links_by_path = array();
+		foreach ( $links as $lk ) {
+			$links_by_path[ self::normalize_path( (string) ( $lk['url'] ?? $lk['path'] ?? '/' ) ) ] = $lk;
+		}
+
+		$raw_queries     = SWA_DB::get_site_queries( $site_id, $days );
+		$queries_by_path = array();
+		$query_pages     = array();
+		foreach ( $raw_queries as $qr ) {
+			$qp = self::normalize_path( (string) ( $qr['page_url'] ?? '/' ) );
+			$queries_by_path[ $qp ][] = $qr;
+			$qk = mb_strtolower( trim( (string) ( $qr['query'] ?? '' ) ) );
+			if ( '' !== $qk ) {
+				$query_pages[ $qk ][] = $qr;
+			}
+		}
+
+		$url      = trim( (string) ( $task['target_url'] ?? '' ) );
+		$target_q = trim( (string) ( $task['target_query'] ?? '' ) );
+		$norm_p   = '' !== $url ? self::normalize_path( $url ) : '';
+		$lp       = '' !== $norm_p ? ( $links_by_path[ $norm_p ] ?? array() ) : array();
+		$focus_kw = trim( (string) ( $lp['primary_keyword'] ?? '' ) );
+		$key_ev   = (int) ( $lp['curr_key_events'] ?? 0 );
+
+		$new_cause    = (string) ( $task['cause'] ?? '' );
+		$new_solution = (string) ( $task['solution'] ?? '' );
+
+		if ( '' !== $url ) {
+			// Bust cached root-cause transient so live HTML/CRO/Keyword-Mapping scan runs fresh.
+			$cache_key = 'swa_rc4_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
+			delete_transient( $cache_key );
+
+			$crawl_cache  = array();
+			$gemini_calls = 0;
+			$rc           = self::verify_root_cause_with_crawl(
+				$site_id,
+				$task,
+				$links_by_path,
+				$queries_by_path,
+				$query_pages,
+				$crawl_cache,
+				$gemini_calls
+			);
+
+			$crawl      = $crawl_cache[ $norm_p ] ?? array();
+			$first_q    = trim( explode( ',', $target_q )[0] ?? '' );
+			$km         = '' !== $first_q ? self::evaluate_keyword_mapping( $first_q, $url, $links_by_path ) : null;
+			$base_sol   = '' !== trim( (string) ( $rc['solution'] ?? '' ) ) ? trim( (string) $rc['solution'] ) : $new_solution;
+			$new_cause  = '' !== trim( (string) ( $rc['cause'] ?? '' ) ) ? trim( (string) $rc['cause'] ) : $new_cause;
+			$new_solution = ! empty( $crawl )
+				? self::append_verified_crawl_fixes_to_solution( $base_sol, $crawl, $task, $links_by_path, $km )
+				: $base_sol;
+		} elseif ( false === mb_strpos( $new_cause, '[Mở lại sau kiểm tra đo lường chưa đạt]' ) ) {
+			$new_cause = trim( "[Mở lại sau kiểm tra đo lường chưa đạt]\n" . $new_cause );
+		}
+
+		$ok = SWA_DB::reopen_action( $action_id, $new_cause, $new_solution, 'todo' );
+		if ( ! $ok ) {
+			return array(
+				'ok'      => false,
+				'message' => __( 'Không thể mở lại nhiệm vụ trong cơ sở dữ liệu.', 'seo-web-analytics' ),
+			);
+		}
+
+		$report = $site_id > 0 ? self::evaluate_fixed_tasks_report( $site_id, $days ) : array();
+
+		return array(
+			'ok'              => true,
+			'action_id'       => $action_id,
+			'status'          => 'todo',
+			'cause'           => $new_cause,
+			'solution'        => $new_solution,
+			'post_fix_report' => $report,
+		);
 	}
 
 	/**

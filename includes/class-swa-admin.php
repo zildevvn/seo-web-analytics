@@ -26,6 +26,7 @@ class SWA_Admin
 		add_action('wp_ajax_swa_get_url_trend', array(__CLASS__, 'ajax_get_url_trend'));
 		add_action('wp_ajax_swa_save_action', array(__CLASS__, 'ajax_save_action'));
 		add_action('wp_ajax_swa_update_action_status', array(__CLASS__, 'ajax_update_action_status'));
+		add_action('wp_ajax_swa_rescan_reopen_action', array(__CLASS__, 'ajax_rescan_reopen_action'));
 		add_action('wp_ajax_swa_delete_action', array(__CLASS__, 'ajax_delete_action'));
 		add_action('wp_ajax_swa_auto_generate_actions', array(__CLASS__, 'ajax_auto_generate_actions'));
 		add_action('wp_ajax_swa_run_content_audit', array(__CLASS__, 'ajax_run_content_audit'));
@@ -621,15 +622,16 @@ class SWA_Admin
 									</div>
 									<div id="swa-post-fix-badges" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
 								</div>
-								<div class="swa-table-responsive" style="max-height:260px;overflow:auto;">
+								<div class="swa-table-responsive" style="max-height:360px;overflow:auto;">
 									<table class="swa-lp-table">
 										<thead>
 											<tr>
 												<th style="width:60px;"><?php esc_html_e('Ưu tiên', 'seo-web-analytics'); ?></th>
 												<th><?php esc_html_e('Nhiệm vụ đã xử lý', 'seo-web-analytics'); ?></th>
-												<th><?php esc_html_e('Biến động đo lường (Ban đầu → Thực tế)', 'seo-web-analytics'); ?></th>
+												<th><?php esc_html_e('Tiêu chuẩn &amp; Biến động đo lường', 'seo-web-analytics'); ?></th>
 												<th style="width:120px;"><?php esc_html_e('Ngày hoàn thành', 'seo-web-analytics'); ?></th>
-												<th style="width:140px;"><?php esc_html_e('Trạng thái sau xử lý', 'seo-web-analytics'); ?></th>
+												<th style="width:150px;"><?php esc_html_e('Đánh giá (Điểm)', 'seo-web-analytics'); ?></th>
+												<th style="width:130px;text-align:center;"><?php esc_html_e('Thao tác', 'seo-web-analytics'); ?></th>
 											</tr>
 										</thead>
 										<tbody id="swa-post-fix-tbody"></tbody>
@@ -666,6 +668,7 @@ class SWA_Admin
 											<option value="in_progress"><?php esc_html_e('Đang triển khai', 'seo-web-analytics'); ?>
 											</option>
 											<option value="done"><?php esc_html_e('Hoàn thành', 'seo-web-analytics'); ?></option>
+											<option value="closed"><?php esc_html_e('Đã đóng (Verified)', 'seo-web-analytics'); ?></option>
 										</select>
 									</div>
 								</div>
@@ -1184,6 +1187,7 @@ class SWA_Admin
 										<option value="todo">Cần làm</option>
 										<option value="in_progress">Đang triển khai</option>
 										<option value="done">Hoàn thành</option>
+										<option value="closed">Đã đóng (Verified)</option>
 									</select>
 								</div>
 								<div class="swa-form-field">
@@ -1486,6 +1490,9 @@ class SWA_Admin
 																</option>
 																<option value="done">
 																	<?php esc_html_e('Hoàn thành', 'seo-web-analytics'); ?>
+																</option>
+																<option value="closed">
+																	<?php esc_html_e('Đã đóng (Verified)', 'seo-web-analytics'); ?>
 																</option>
 															</select>
 														</div>
@@ -2771,6 +2778,30 @@ class SWA_Admin
 			wp_send_json_error(array('message' => __('Không thể cập nhật trạng thái.', 'seo-web-analytics')));
 		}
 		wp_send_json_success();
+	}
+
+	/**
+	 * AJAX: Re-scan live HTML/CRO/Keyword-Mapping diagnostics and re-open a failed post-fix task.
+	 */
+	public static function ajax_rescan_reopen_action(): void
+	{
+		check_ajax_referer('swa_admin_nonce', 'nonce');
+		if (!current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => __('Unauthorized', 'seo-web-analytics')), 403);
+		}
+
+		$id = isset($_POST['id']) ? absint($_POST['id']) : 0;
+		$days = isset($_POST['days']) ? max(7, min(90, absint($_POST['days']))) : 28;
+		if ($id <= 0) {
+			wp_send_json_error(array('message' => __('ID nhiệm vụ không hợp lệ.', 'seo-web-analytics')));
+		}
+
+		$res = SWA_Sync::rescan_and_reopen_action($id, $days);
+		if (empty($res['ok'])) {
+			wp_send_json_error(array('message' => $res['message'] ?? __('Không thể quét lại nhiệm vụ.', 'seo-web-analytics')));
+		}
+
+		wp_send_json_success($res);
 	}
 
 	/**

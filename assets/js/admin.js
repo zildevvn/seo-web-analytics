@@ -608,18 +608,70 @@
 			return;
 		}
 		$('#swa-post-fix-time').text(
-			`Đánh giá lúc: ${rep.evaluated_at || '—'} · Tổng ${rep.total || 0} task đã hoàn thành`
+			`Đánh giá lúc: ${rep.evaluated_at || '—'} · Tổng ${rep.total || 0} task đã hoàn thành · Chờ tối thiểu 7 ngày trước khi chấm điểm · Chuẩn đạt: ≥70/100đ (Hạng A/B/C) & có KPI tăng trưởng (cửa sổ 14 ngày)`
 		);
+		const isObservingItem = (it) => {
+			if (it.is_observing !== undefined) return Boolean(it.is_observing);
+			if (it.days_since === undefined || it.days_since === null) return false;
+			return Number(it.days_since) < Number(it.observation_days || 7);
+		};
+
+		const obsCount = rep.observing !== undefined ? Number(rep.observing) : items.filter(isObservingItem).length;
+		const monCount = rep.observing !== undefined
+			? Number(rep.monitoring || 0)
+			: Math.max(0, Number(rep.monitoring || 0) - items.filter((it) => isObservingItem(it) && it.verdict === 'monitoring').length);
+
 		$('#swa-post-fix-badges').html(`
 			<span class="swa-pill swa-status-ok"><strong>${rep.improved || 0}</strong> Đạt / Cải thiện</span>
-			<span class="swa-pill swa-status-warn"><strong>${rep.monitoring || 0}</strong> Đang theo dõi</span>
+			${obsCount > 0 ? `<span class="swa-pill swa-status-warn"><strong>${obsCount}</strong> Đang chờ dữ liệu</span>` : ''}
+			<span class="swa-pill swa-status-warn"><strong>${monCount}</strong> Đang theo dõi</span>
 			<span class="swa-pill swa-status-bad"><strong>${rep.declined || 0}</strong> Cần kiểm tra lại</span>
 		`);
 
-		const verdictBadge = (v) => {
-			if (v === 'improved') return '<span class="swa-pill swa-status-ok">Đạt / Cải thiện</span>';
-			if (v === 'declined') return '<span class="swa-pill swa-status-bad">Cần kiểm tra lại</span>';
+		const verdictBadge = (it) => {
+			if (isObservingItem(it)) return '<span class="swa-pill swa-status-warn">Đang chờ dữ liệu</span>';
+			if (it.verdict === 'improved') return '<span class="swa-pill swa-status-ok">Đạt / Cải thiện</span>';
+			if (it.verdict === 'declined') return '<span class="swa-pill swa-status-bad">Cần kiểm tra lại</span>';
 			return '<span class="swa-pill swa-status-warn">Đang theo dõi</span>';
+		};
+
+		const renderChecks = (checks = []) => {
+			if (!Array.isArray(checks) || !checks.length) return '';
+			return `<div style="margin-top:4px;display:flex;flex-direction:column;gap:2px;">${checks.map((c) => {
+				const icon = c.passed === true ? '✓' : (c.passed === false ? '✕' : '•');
+				const color = c.passed === true ? '#15803d' : (c.passed === false ? '#dc2626' : '#b45309');
+				return `<div style="font-size:11px;color:#334155;"><span style="color:${color};font-weight:700;margin-right:4px;">${icon}</span><strong>${escHtml(c.label || '')}:</strong> ${escHtml(c.detail || '')}</div>`;
+			}).join('')}</div>`;
+		};
+
+		const renderScoreBadge = (it) => {
+			if (isObservingItem(it)) {
+				const obsDays = Number(it.observation_days || 7);
+				const rem = it.days_remaining !== undefined ? Number(it.days_remaining) : Math.max(1, obsDays - Number(it.days_since || 0));
+				return `<div style="font-size:11px;color:var(--swa-color-muted);margin-top:4px;font-family:var(--swa-font-mono);">Chờ dữ liệu (${Number(it.days_since || 0)}/${obsDays} ngày · còn ${rem} ngày)</div>`;
+			}
+			if (it.score === null || it.score === undefined) {
+				return '<div style="font-size:11px;color:var(--swa-color-muted);margin-top:4px;font-family:var(--swa-font-mono);">Điểm: — (Chưa đủ dữ liệu)</div>';
+			}
+			const g = it.grade || '—';
+			const cls = it.score >= 70 ? '#15803d' : (it.score >= 50 ? '#b45309' : '#dc2626');
+			return `<div style="font-size:11.5px;margin-top:4px;font-family:var(--swa-font-mono);color:${cls};font-weight:600;">${escHtml(String(it.score))}/100 (Hạng ${escHtml(g)})</div>`;
+		};
+
+		const renderActionBtn = (it) => {
+			if (isObservingItem(it)) {
+				const obsDays = Number(it.observation_days || 7);
+				const rem = it.days_remaining !== undefined ? Number(it.days_remaining) : Math.max(1, obsDays - Number(it.days_since || 0));
+				return `<span style="color:var(--swa-color-muted);font-size:11px;" title="Cần tối thiểu ${obsDays} ngày dữ liệu GSC/GA4 sau khi sửa trước khi chấm điểm">Đang chờ dữ liệu (còn ${rem} ngày)</span>`;
+			}
+			if (it.can_close || it.verdict === 'improved') {
+				return `<button type="button" class="swa-btn swa-btn--primary swa-postfix-close-btn" data-id="${it.id}" style="height:28px;padding:0 10px;font-size:11.5px;" title="Đánh dấu task đã xác minh đạt chuẩn và đóng khỏi báo cáo">Đóng task</button>`;
+			}
+			if (it.needs_rework || it.verdict === 'declined') {
+				return `<button type="button" class="swa-btn swa-btn--secondary swa-postfix-rescan-btn" data-id="${it.id}" style="height:28px;padding:0 10px;font-size:11.5px;border-color:#dc2626;color:#dc2626;" title="Quét lại HTML/CRO/Keyword Mapping và mở lại task về Cần làm">Quét làm lại</button>`;
+			}
+			const rem14 = it.days_remaining !== undefined ? Number(it.days_remaining) : Math.max(1, 14 - Number(it.days_since || 0));
+			return `<span style="color:var(--swa-color-muted);font-size:11px;">Đang theo dõi (còn ${rem14} ngày)</span>`;
 		};
 
 		$('#swa-post-fix-tbody').html(items.map((it) => `
@@ -629,9 +681,19 @@
 					<div style="font-weight:600;font-size:12px;">${escHtml(it.title)}</div>
 					${it.target_url ? `<div style="font-size:11px;font-family:var(--swa-font-mono);color:var(--swa-color-muted);">${escHtml(it.target_url)}</div>` : ''}
 				</td>
-				<td style="font-size:11.5px;font-family:var(--swa-font-mono);">${escHtml(it.summary || '')}</td>
+				<td>
+					<div style="font-size:11.5px;font-family:var(--swa-font-mono);font-weight:600;">${escHtml(it.summary || '')}</div>
+					${it.criteria_label ? `<div style="font-size:10.5px;color:var(--swa-color-muted);margin-top:2px;">${escHtml(it.criteria_label)}</div>` : ''}
+					${renderChecks(it.criteria_checks)}
+				</td>
 				<td style="font-size:11.5px;">${escHtml(it.completed_at || '—')}<br><span style="color:var(--swa-color-muted);">(${it.days_since || 0} ngày trước)</span></td>
-				<td>${verdictBadge(it.verdict)}</td>
+				<td>
+					${verdictBadge(it)}
+					${renderScoreBadge(it)}
+				</td>
+				<td style="text-align:center;white-space:nowrap;">
+					${renderActionBtn(it)}
+				</td>
 			</tr>
 		`).join(''));
 
@@ -774,6 +836,7 @@
 							<option value="todo" ${a.status === 'todo' ? 'selected' : ''}>Cần làm</option>
 							<option value="in_progress" ${a.status === 'in_progress' ? 'selected' : ''}>Đang triển khai</option>
 							<option value="done" ${a.status === 'done' ? 'selected' : ''}>Hoàn thành</option>
+							<option value="closed" ${a.status === 'closed' ? 'selected' : ''}>Đã đóng (Verified)</option>
 						</select>
 					</td>
 					<td style="text-align:center;white-space:nowrap;">
@@ -1457,8 +1520,9 @@
 					? `<br><small>Lưu ý: ${res.data.warnings.join(' | ')}</small>`
 					: '';
 				const pf = res.data.post_fix_report || {};
+				const pfObsPart = Number(pf.observing || 0) > 0 ? `${pf.observing} Đang chờ dữ liệu · ` : '';
 				const pfText = Number(pf.total || 0) > 0
-					? `<br><small><strong>Báo cáo ${pf.total} Task đã Fix:</strong> ${pf.improved || 0} Đạt/Cải thiện · ${pf.monitoring || 0} Đang theo dõi · ${pf.declined || 0} Cần kiểm tra lại (xem chi tiết tại Tab 04).</small>`
+					? `<br><small><strong>Báo cáo ${pf.total} Task đã Fix:</strong> ${pf.improved || 0} Đạt/Cải thiện · ${pfObsPart}${pf.monitoring || 0} Đang theo dõi · ${pf.declined || 0} Cần kiểm tra lại (xem chi tiết tại Tab 04).</small>`
 					: '';
 				showNotice(`${swaAdmin.i18n.syncDone} (${res.data.synced_rows || 0} bản ghi ngày)${pfText}${warns}`, warns ? 'warning' : 'success');
 				loadDashboard();
@@ -2227,6 +2291,53 @@
 		});
 	});
 
+	$(document).on('click', '.swa-postfix-close-btn', function () {
+		const $btn = $(this);
+		const id = $btn.data('id');
+		$btn.prop('disabled', true).text('Đang đóng...');
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_update_action_status',
+			nonce: swaAdmin.nonce,
+			id,
+			status: 'closed'
+		}).done((res) => {
+			if (res.success) {
+				showNotice('Đã đóng task và lưu xác minh đạt chuẩn.', 'success');
+				loadDashboard();
+			} else {
+				$btn.prop('disabled', false).text('Đóng task');
+				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+			}
+		}).fail(() => {
+			$btn.prop('disabled', false).text('Đóng task');
+			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		});
+	});
+
+	$(document).on('click', '.swa-postfix-rescan-btn', function () {
+		const $btn = $(this);
+		const id = $btn.data('id');
+		const days = $('#swa-range-filter').val() || 28;
+		$btn.prop('disabled', true).text('Đang quét...');
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_rescan_reopen_action',
+			nonce: swaAdmin.nonce,
+			id,
+			days
+		}).done((res) => {
+			if (res.success) {
+				showNotice('Đã quét lại HTML/CRO/Keyword Mapping, cập nhật Nguyên nhân & Giải pháp và mở lại task (Cần làm).', 'success');
+				loadDashboard();
+			} else {
+				$btn.prop('disabled', false).text('Quét làm lại');
+				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+			}
+		}).fail(() => {
+			$btn.prop('disabled', false).text('Quét làm lại');
+			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		});
+	});
+
 	$(document).on('click', '.swa-delete-action-btn', function () {
 		if (!window.confirm('Bạn có chắc muốn xóa nhiệm vụ này?')) return;
 		const id = $(this).data('id');
@@ -2399,7 +2510,7 @@
 			const tasksHtml = (st.tasks || []).length
 				? st.tasks.map((tk) => {
 					const prCls = tk.priority === 'P1' ? 'swa-status-bad' : (tk.priority === 'P2' ? 'swa-status-warn' : '');
-					const isDone = tk.status === 'done';
+					const isDone = tk.status === 'done' || tk.status === 'closed';
 					return `
 						<div style="padding:9px 10px;border:1px solid var(--swa-color-border);border-radius:6px;margin-bottom:8px;background:${isDone ? '#f8fafc' : '#fff'};opacity:${isDone ? '0.72' : '1'};">
 							<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -2411,6 +2522,7 @@
 									<option value="todo" ${tk.status === 'todo' ? 'selected' : ''}>Cần làm</option>
 									<option value="in_progress" ${tk.status === 'in_progress' ? 'selected' : ''}>Đang làm</option>
 									<option value="done" ${tk.status === 'done' ? 'selected' : ''}>Hoàn thành</option>
+									<option value="closed" ${tk.status === 'closed' ? 'selected' : ''}>Đã đóng (Verified)</option>
 								</select>
 							</div>
 							${tk.target_url ? `<div style="font-size:11px;font-family:var(--swa-font-mono);color:var(--swa-color-muted);margin-top:4px;word-break:break-all;">${escHtml(tk.target_url)}</div>` : ''}
@@ -2490,7 +2602,7 @@
 		stages.forEach((st) => {
 			md += `## ${st.title} (${st.done}/${st.total} - ${st.pct_done}%)\n`;
 			(st.tasks || []).forEach((tk) => {
-				const mark = tk.status === 'done' ? 'x' : ' ';
+				const mark = (tk.status === 'done' || tk.status === 'closed') ? 'x' : ' ';
 				md += `- [${mark}] [${tk.priority}] ${tk.title}${tk.target_url ? ` (${tk.target_url})` : ''}\n`;
 			});
 			md += '\n';
@@ -2823,10 +2935,10 @@
 		const droppedTop10 = pages.filter((r) => Number(r.prev_position || 0) > 0 && Number(r.prev_position || 0) <= 10 && Number(r.curr_position || 0) > 10).length;
 
 		const actions = Array.isArray(d.actions) ? d.actions : [];
-		const doneCount = actions.filter((a) => a.status === 'done').length;
+		const doneCount = actions.filter((a) => a.status === 'done' || a.status === 'closed').length;
 		const progCount = actions.filter((a) => a.status === 'in_progress').length;
 		const todoCount = actions.filter((a) => a.status === 'todo').length;
-		const topActions = actions.filter((a) => a.status !== 'done' && (a.priority === 'P1' || a.priority === 'P2')).slice(0, 10);
+		const topActions = actions.filter((a) => a.status !== 'done' && a.status !== 'closed' && (a.priority === 'P1' || a.priority === 'P2')).slice(0, 10);
 
 		const pf = d.post_fix_report || {};
 		const pfItems = Array.isArray(pf.items) ? pf.items.slice(0, 8) : [];
@@ -2863,12 +2975,17 @@
 			<td class="num">${fmtNum(r.curr_key_events)}</td>
 		</tr>`).join('') || '<tr><td colspan="7">Chưa có dữ liệu Landing Page.</td></tr>';
 
-		const pfRows = pfItems.map((it) => `<tr>
+		const pfRows = pfItems.map((it) => {
+			const isObs = it.is_observing !== undefined
+				? Boolean(it.is_observing)
+				: (it.days_since !== undefined && it.days_since !== null && Number(it.days_since) < Number(it.observation_days || 7));
+			return `<tr>
 			<td>${escHtml(it.title)}</td>
-			<td>${escHtml(it.url)}</td>
+			<td>${escHtml(it.target_url || it.url || '')}</td>
 			<td>${escHtml(it.summary)}</td>
-			<td><strong>${it.verdict === 'improved' ? 'Đạt / Cải thiện' : (it.verdict === 'declined' ? 'Cần kiểm tra lại' : 'Đang theo dõi')}</strong></td>
-		</tr>`).join('');
+			<td><strong>${isObs ? 'Đang chờ dữ liệu' : (it.verdict === 'improved' ? 'Đạt / Cải thiện' : (it.verdict === 'declined' ? 'Cần kiểm tra lại' : 'Đang theo dõi'))}</strong></td>
+		</tr>`;
+		}).join('');
 
 		const actRows = topActions.map((a) => `<tr>
 			<td><strong>${escHtml(a.priority)}</strong></td>
