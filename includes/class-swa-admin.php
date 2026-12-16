@@ -180,7 +180,7 @@ class SWA_Admin
 			'swa-admin-css',
 			SWA_PLUGIN_URL . 'assets/css/admin.css',
 			array('swa-google-fonts'),
-			SWA_VERSION
+			@filemtime(SWA_PLUGIN_DIR . 'assets/css/admin.css') ?: SWA_VERSION
 		);
 
 		wp_enqueue_script(
@@ -195,7 +195,7 @@ class SWA_Admin
 			'swa-admin-js',
 			SWA_PLUGIN_URL . 'assets/js/admin.js',
 			array('jquery', 'swa-chartjs'),
-			SWA_VERSION,
+			@filemtime(SWA_PLUGIN_DIR . 'assets/js/admin.js') ?: SWA_VERSION,
 			true
 		);
 
@@ -274,6 +274,7 @@ class SWA_Admin
 						<label for="swa-range-filter"
 							class="screen-reader-text"><?php esc_html_e('Khoảng thời gian', 'seo-web-analytics'); ?></label>
 						<select id="swa-range-filter" class="swa-select">
+							<option value="1"><?php esc_html_e('Hôm nay (Today)', 'seo-web-analytics'); ?></option>
 							<option value="7"><?php esc_html_e('7 ngày qua', 'seo-web-analytics'); ?></option>
 							<option value="28" selected><?php esc_html_e('28 ngày qua', 'seo-web-analytics'); ?></option>
 							<option value="90"><?php esc_html_e('90 ngày qua', 'seo-web-analytics'); ?></option>
@@ -443,6 +444,13 @@ class SWA_Admin
 					</div>
 					<div class="swa-kpi-grid" id="swa-ga4-kpis"></div>
 
+					<div class="swa-section-head">
+						<h3 class="swa-section-label">
+							<?php esc_html_e('Sự kiện Tương tác GA4 (CTA, WhatsApp, Tawk.to, Form — SEO & Tất cả nguồn đến hôm nay)', 'seo-web-analytics'); ?>
+						</h3>
+					</div>
+					<div class="swa-kpi-grid" id="swa-ga4-cta-kpis"></div>
+
 					<div class="swa-overview-widgets">
 						<div class="swa-card swa-chart-card">
 							<div class="swa-card-header">
@@ -459,6 +467,37 @@ class SWA_Admin
 								<h3><?php esc_html_e('Phân bổ hiệu suất URL (A–E)', 'seo-web-analytics'); ?></h3>
 							</div>
 							<div id="swa-group-distribution" class="swa-dist-list"></div>
+						</div>
+					</div>
+
+					<div id="swa-cta-pages-card" class="swa-card" style="display:none;margin-bottom:18px;">
+						<div class="swa-card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+							<div>
+								<h3 id="swa-cta-pages-title"><?php esc_html_e('Thống kê Trang được click tương tác GA4', 'seo-web-analytics'); ?></h3>
+								<p class="swa-subtitle" id="swa-cta-pages-sub"></p>
+							</div>
+							<div style="display:flex;gap:6px;flex-wrap:wrap;" id="swa-cta-cat-pills">
+								<button type="button" class="swa-pill is-active" data-ctacat="ALL">Tất cả</button>
+								<button type="button" class="swa-pill" data-ctacat="WhatsApp">WhatsApp / Chat</button>
+								<button type="button" class="swa-pill" data-ctacat="Tawk.to">Tawk.to</button>
+								<button type="button" class="swa-pill" data-ctacat="Form">Form / Lead</button>
+								<button type="button" class="swa-pill" data-ctacat="CTA">Đặt tour / CTA</button>
+							</div>
+						</div>
+						<div class="swa-table-responsive" style="max-height:360px;overflow:auto;">
+							<table class="swa-lp-table">
+								<thead>
+									<tr>
+										<th><?php esc_html_e('Trang (URL)', 'seo-web-analytics'); ?></th>
+										<th><?php esc_html_e('Nhóm / Sự kiện', 'seo-web-analytics'); ?></th>
+										<th class="is-num"><?php esc_html_e('Tổng lần click', 'seo-web-analytics'); ?></th>
+										<th class="is-num"><?php esc_html_e('Organic Search (SEO)', 'seo-web-analytics'); ?></th>
+										<th class="is-num"><?php esc_html_e('Chuyển đổi', 'seo-web-analytics'); ?></th>
+										<th class="is-num"><?php esc_html_e('Người dùng', 'seo-web-analytics'); ?></th>
+									</tr>
+								</thead>
+								<tbody id="swa-cta-pages-tbody"></tbody>
+							</table>
 						</div>
 					</div>
 
@@ -2073,37 +2112,85 @@ class SWA_Admin
 			wp_send_json_error(array('message' => __('Unauthorized', 'seo-web-analytics')), 403);
 		}
 
-		$site_id = isset($_POST['site_id']) ? absint($_POST['site_id']) : 0;
-		$days = isset($_POST['days']) ? max(14, min(180, absint($_POST['days']) * 2)) : 60;
-
-		if ($site_id > 0) {
-			$res = SWA_Sync::sync_site($site_id, $days);
-			if (is_wp_error($res)) {
-				wp_send_json_error(array('message' => $res->get_error_message()));
-			}
-			wp_send_json_success($res);
+		if (function_exists('set_time_limit')) {
+			@set_time_limit(180);
+		}
+		if (function_exists('ini_set')) {
+			@ini_set('memory_limit', '256M');
 		}
 
-		$results = SWA_Sync::sync_all_sites($days);
-		$warnings = array();
-		$total = 0;
-		foreach ($results as $sid => $r) {
-			if (is_wp_error($r)) {
-				$warnings[] = get_the_title($sid) . ': ' . $r->get_error_message();
-			} else {
-				$total += (int) ($r['synced_rows'] ?? 0);
-				if (!empty($r['warnings'])) {
-					$warnings = array_merge($warnings, $r['warnings']);
+		register_shutdown_function(static function () {
+			$err = error_get_last();
+			$fatal_types = array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR);
+			if ($err && in_array((int) $err['type'], $fatal_types, true)) {
+				while (ob_get_level() > 0) {
+					@ob_end_clean();
+				}
+				if (!headers_sent()) {
+					status_header(200);
+					header('Content-Type: application/json; charset=utf-8');
+				}
+				echo wp_json_encode(
+					array(
+						'success' => false,
+						'data'    => array(
+							'message' => sprintf(
+								'PHP Fatal Error: %s (%s:%d)',
+								$err['message'],
+								basename((string) $err['file']),
+								(int) $err['line']
+							),
+						),
+					)
+				);
+			}
+		});
+
+		$site_id = isset($_POST['site_id']) ? absint($_POST['site_id']) : 0;
+		$raw_days = isset($_POST['days']) ? absint($_POST['days']) : 28;
+		$days = 1 === $raw_days ? 14 : max(14, min(180, $raw_days * 2));
+
+		try {
+			if ($site_id > 0) {
+				$res = SWA_Sync::sync_site($site_id, $days);
+				if (is_wp_error($res)) {
+					wp_send_json_error(array('message' => $res->get_error_message()));
+				}
+				wp_send_json_success($res);
+			}
+
+			$results = SWA_Sync::sync_all_sites($days);
+			$warnings = array();
+			$total = 0;
+			foreach ($results as $sid => $r) {
+				if (is_wp_error($r)) {
+					$warnings[] = get_the_title($sid) . ': ' . $r->get_error_message();
+				} else {
+					$total += (int) ($r['synced_rows'] ?? 0);
+					if (!empty($r['warnings'])) {
+						$warnings = array_merge($warnings, $r['warnings']);
+					}
 				}
 			}
-		}
 
-		wp_send_json_success(
-			array(
-				'synced_rows' => $total,
-				'warnings' => $warnings,
-			)
-		);
+			wp_send_json_success(
+				array(
+					'synced_rows' => $total,
+					'warnings' => $warnings,
+				)
+			);
+		} catch (\Throwable $e) {
+			wp_send_json_error(
+				array(
+					'message' => sprintf(
+						__('Lỗi đồng bộ: %s (%s:%d)', 'seo-web-analytics'),
+						$e->getMessage(),
+						basename($e->getFile()),
+						$e->getLine()
+					),
+				)
+			);
+		}
 	}
 
 	/**
@@ -2117,12 +2204,20 @@ class SWA_Admin
 		}
 
 		$site_id = isset($_POST['site_id']) ? absint($_POST['site_id']) : 0;
-		$days = isset($_POST['days']) ? max(7, min(90, absint($_POST['days']))) : 28;
-
-		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
-		$start_date = gmdate('Y-m-d', strtotime('-' . $days . ' days'));
-		$prev_end = gmdate('Y-m-d', strtotime($start_date . ' -1 day'));
-		$prev_start = gmdate('Y-m-d', strtotime($prev_end . ' -' . ($days - 1) . ' days'));
+		$raw_days = isset($_POST['days']) ? absint($_POST['days']) : 28;
+		if (1 === $raw_days) {
+			$days = 1;
+			$end_date = function_exists('wp_date') ? wp_date('Y-m-d') : gmdate('Y-m-d');
+			$start_date = $end_date;
+			$prev_end = gmdate('Y-m-d', strtotime($start_date . ' -1 day'));
+			$prev_start = $prev_end;
+		} else {
+			$days = max(7, min(90, $raw_days));
+			$end_date = gmdate('Y-m-d', strtotime('-1 day'));
+			$start_date = gmdate('Y-m-d', strtotime('-' . $days . ' days'));
+			$prev_end = gmdate('Y-m-d', strtotime($start_date . ' -1 day'));
+			$prev_start = gmdate('Y-m-d', strtotime($prev_end . ' -' . ($days - 1) . ' days'));
+		}
 
 		$curr_kpis = SWA_DB::get_overview_kpis($site_id, $start_date, $end_date);
 		$prev_kpis = SWA_DB::get_overview_kpis($site_id, $prev_start, $prev_end);
@@ -2457,7 +2552,9 @@ class SWA_Admin
 
 		$devices_agg = array();
 		$events_agg = array();
+		$all_events_agg = array();
 		$page_events_agg = array();
+		$cta_page_events_agg = array();
 		foreach ($behavior_sites as $bs_id) {
 			$raw_b = get_post_meta((int) $bs_id, '_swa_ga4_behavior_' . $days, true);
 			$dec_b = is_string($raw_b) ? json_decode($raw_b, true) : array();
@@ -2500,6 +2597,23 @@ class SWA_Admin
 				$events_agg[$ename]['users'] += (int) ($ev['users'] ?? 0);
 				$events_agg[$ename]['key_events'] += (int) ($ev['key_events'] ?? 0);
 			}
+			foreach ($dec_b['all_events'] ?? array() as $aev) {
+				$aename = (string) ($aev['event_name'] ?? '');
+				if ('' === $aename) {
+					continue;
+				}
+				if (!isset($all_events_agg[$aename])) {
+					$all_events_agg[$aename] = array(
+						'event_name' => $aename,
+						'event_count' => 0,
+						'users' => 0,
+						'key_events' => 0,
+					);
+				}
+				$all_events_agg[$aename]['event_count'] += (int) ($aev['event_count'] ?? 0);
+				$all_events_agg[$aename]['users'] += (int) ($aev['users'] ?? 0);
+				$all_events_agg[$aename]['key_events'] += (int) ($aev['key_events'] ?? 0);
+			}
 			foreach ($dec_b['page_events'] ?? array() as $pe) {
 				$pp = (string) ($pe['page_path'] ?? '/');
 				$en = (string) ($pe['event_name'] ?? '');
@@ -2520,7 +2634,32 @@ class SWA_Admin
 				$page_events_agg[$pk]['event_count'] += (int) ($pe['event_count'] ?? 0);
 				$page_events_agg[$pk]['revenue'] += (float) ($pe['revenue'] ?? 0);
 			}
+			foreach ($dec_b['cta_page_events'] ?? array() as $cpe) {
+				$cpp = (string) ($cpe['page_path'] ?? '/');
+				$cen = (string) ($cpe['event_name'] ?? '');
+				if ('' === $cen) {
+					continue;
+				}
+				$cpk = $cpp . '|' . $cen;
+				if (!isset($cta_page_events_agg[$cpk])) {
+					$cta_page_events_agg[$cpk] = array(
+						'page_path' => $cpp,
+						'event_name' => $cen,
+						'event_count' => 0,
+						'organic_count' => 0,
+						'key_events' => 0,
+						'users' => 0,
+					);
+				}
+				$cta_page_events_agg[$cpk]['event_count'] += (int) ($cpe['event_count'] ?? 0);
+				$cta_page_events_agg[$cpk]['organic_count'] += (int) ($cpe['organic_count'] ?? 0);
+				$cta_page_events_agg[$cpk]['key_events'] += (int) ($cpe['key_events'] ?? 0);
+				$cta_page_events_agg[$cpk]['users'] += (int) ($cpe['users'] ?? 0);
+			}
 		}
+
+		$cta_page_events_out = array_values($cta_page_events_agg);
+		usort($cta_page_events_out, static fn($a, $b) => $b['event_count'] <=> $a['event_count']);
 
 		$page_events_out = array_values($page_events_agg);
 		usort(
@@ -2683,8 +2822,10 @@ class SWA_Admin
 					'top_converting' => array_slice($top_converting, 0, 15),
 					'devices' => $devices_out,
 					'events' => array_slice($events_out, 0, 25),
+					'all_events' => array_slice(array_values($all_events_agg), 0, 50),
 				),
 				'conversion_breakdown' => array_slice($page_events_out, 0, 40),
+				'cta_page_events' => array_slice($cta_page_events_out, 0, 80),
 				'content_performance' => $content_performance,
 				'content_clusters' => $content_clusters,
 				'content_audit' => $content_audit,
@@ -3678,13 +3819,15 @@ class SWA_Admin
 		}
 		$url = isset($_POST['url']) ? esc_url_raw(wp_unslash($_POST['url'])) : '';
 		$query = isset($_POST['query']) ? sanitize_text_field(wp_unslash($_POST['query'])) : '';
+		$task_title = isset($_POST['task_title']) ? sanitize_text_field(wp_unslash($_POST['task_title'])) : '';
+		$task_cause = isset($_POST['task_cause']) ? sanitize_textarea_field(wp_unslash($_POST['task_cause'])) : '';
 		$refresh = !empty($_POST['refresh']);
 
 		if ('' === $url) {
 			wp_send_json_error(array('message' => __('URL không hợp lệ.', 'seo-web-analytics')));
 		}
 
-		$res = SWA_Content::analyze_page_push_top10($site_id, $url, $query, $refresh);
+		$res = SWA_Content::analyze_page_push_top10($site_id, $url, $query, $refresh, $task_title, $task_cause);
 		if (is_wp_error($res)) {
 			wp_send_json_error(array('message' => $res->get_error_message()));
 		}

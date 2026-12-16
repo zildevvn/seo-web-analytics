@@ -492,6 +492,28 @@ class SWA_Content {
 		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
 			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
 		}
+		$meta_desc = '';
+		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm )
+			|| preg_match( '/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']description["\']/is', $html, $mm ) ) {
+			$meta_desc = trim( html_entity_decode( $mm[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		$meta_echoes_title = false;
+		if ( '' !== $title && '' !== $meta_desc ) {
+			$t_cmp = mb_strtolower( trim( preg_replace( '/\s+/', ' ', $title ) ) );
+			$m_cmp = mb_strtolower( trim( preg_replace( '/\s+/', ' ', $meta_desc ) ) );
+			if ( mb_strlen( $t_cmp ) >= 15 && ( $m_cmp === $t_cmp || 0 === mb_strpos( $m_cmp, $t_cmp ) ) ) {
+				$meta_echoes_title = true;
+			}
+		}
+		$title_len = mb_strlen( $title );
+		$meta_len  = mb_strlen( $meta_desc );
+
+		$main_html_for_faq = preg_replace( '/<(header|footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>|<!--.*?-->/is', ' ', $html );
+		$main_html_for_faq = is_string( $main_html_for_faq ) ? $main_html_for_faq : $html;
+		$has_faq_schema    = ( false !== stripos( $html, 'FAQPage' ) );
+		$has_faq_section   = (bool) preg_match( '/<h[23][^>]*>[^<]*(?:\?|faq|câu hỏi thường gặp|hỏi\s*[&và\-]*\s*đáp)[^<]*<\/h[23]>/iu', $main_html_for_faq )
+			|| (bool) preg_match( '/class=["\'][^"\']*(?:faq|accordion|rank-math-faq|yoast-faq)[^"\']*["\']/i', $main_html_for_faq );
+		$missing_faq       = ( ! $has_faq_schema || ! $has_faq_section );
 		$title_len = mb_strlen( $title );
 
 		$meta_desc = '';
@@ -688,13 +710,13 @@ class SWA_Content {
 	 * - Concrete H2/H3 optimization + copy-ready in-depth section (Gemini AI)
 	 * - 3-5 specific internal link opportunities from related pages that do not yet link to target URL.
 	 */
-	public static function analyze_page_push_top10( int $site_id, string $url, string $query = '', bool $refresh = false ) {
-		$cache_key = '_swa_top10_opt_' . md5( $url . '|' . mb_strtolower( trim( $query ) ) );
+	public static function analyze_page_push_top10( int $site_id, string $url, string $query = '', bool $refresh = false, string $task_title = '', string $task_cause = '' ) {
+		$cache_key = '_swa_top10_opt_v2_' . md5( $url . '|' . mb_strtolower( trim( $query ) ) . '|' . $task_title . '|' . $task_cause );
 		if ( ! $refresh ) {
 			$cached = get_post_meta( $site_id, $cache_key, true );
 			if ( is_string( $cached ) && '' !== $cached ) {
 				$dec = json_decode( $cached, true );
-				if ( is_array( $dec ) && ! empty( $dec['url'] ) && isset( $dec['cro_audit'] ) ) {
+				if ( is_array( $dec ) && ! empty( $dec['url'] ) && isset( $dec['cro_audit'], $dec['issue_type'], $dec['deterministic_plan'] ) ) {
 					return $dec;
 				}
 			}
@@ -722,6 +744,28 @@ class SWA_Content {
 		if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
 			$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
 		}
+		$meta_desc = '';
+		if ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)["\']/is', $html, $mm )
+			|| preg_match( '/<meta[^>]+content=["\']([^"\']*)["\'][^>]+name=["\']description["\']/is', $html, $mm ) ) {
+			$meta_desc = trim( html_entity_decode( $mm[1], ENT_QUOTES, 'UTF-8' ) );
+		}
+		$meta_echoes_title = false;
+		if ( '' !== $title && '' !== $meta_desc ) {
+			$t_cmp = mb_strtolower( trim( preg_replace( '/\s+/', ' ', $title ) ) );
+			$m_cmp = mb_strtolower( trim( preg_replace( '/\s+/', ' ', $meta_desc ) ) );
+			if ( mb_strlen( $t_cmp ) >= 15 && ( $m_cmp === $t_cmp || 0 === mb_strpos( $m_cmp, $t_cmp ) ) ) {
+				$meta_echoes_title = true;
+			}
+		}
+		$title_len = mb_strlen( $title );
+		$meta_len  = mb_strlen( $meta_desc );
+
+		$main_html_for_faq = preg_replace( '/<(header|footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>|<!--.*?-->/is', ' ', $html );
+		$main_html_for_faq = is_string( $main_html_for_faq ) ? $main_html_for_faq : $html;
+		$has_faq_schema    = ( false !== stripos( $html, 'FAQPage' ) );
+		$has_faq_section   = (bool) preg_match( '/<h[23][^>]*>[^<]*(?:\?|faq|câu hỏi thường gặp|hỏi\s*[&và\-]*\s*đáp)[^<]*<\/h[23]>/iu', $main_html_for_faq )
+			|| (bool) preg_match( '/class=["\'][^"\']*(?:faq|accordion|rank-math-faq|yoast-faq)[^"\']*["\']/i', $main_html_for_faq );
+		$missing_faq       = ( ! $has_faq_schema || ! $has_faq_section );
 
 		$extract_headings = static function ( string $tag ) use ( $html ): array {
 			$out = array();
@@ -796,8 +840,175 @@ class SWA_Content {
 				'has_trust_signals'    => false,
 			);
 
-		// Scan related pages on same domain for 3-5 real internal link opportunities.
-		$internal_links = self::find_internal_link_candidates( $site_id, $url, $norm_path, $query );
+		// Classify issue context from task_title & task_cause so scan output & suggestions match the root cause.
+		$title_low_ctx = mb_strtolower( $task_title );
+		$cause_low_ctx = mb_strtolower( $task_cause );
+		$issue_type    = 'content';
+		if ( false !== mb_strpos( $title_low_ctx, '[cro/sxo]' ) || false !== mb_strpos( $title_low_ctx, 'chuyển đổi' ) ) {
+			$issue_type = 'cro';
+		} elseif ( false !== mb_strpos( $title_low_ctx, 'ctr thấp' ) || false !== mb_strpos( $title_low_ctx, 'impressions cao' ) ) {
+			$issue_type = 'ctr';
+		} elseif ( false !== mb_strpos( $title_low_ctx, 'xung đột từ khóa' ) || false !== mb_strpos( $cause_low_ctx, 'lệch' ) ) {
+			$issue_type = 'cannibalization';
+		} elseif ( false !== mb_strpos( $cause_low_ctx, 'http status' ) || false !== mb_strpos( $cause_low_ctx, 'chặn index' ) || false !== mb_strpos( $cause_low_ctx, 'canonical' ) || false !== mb_strpos( $cause_low_ctx, '2mb' ) ) {
+			$issue_type = 'technical';
+		}
+		$show_internal_links = in_array( $issue_type, array( 'content', 'cannibalization' ), true );
+
+		// Scan related pages on same domain only when internal linking is relevant to the issue type.
+		$internal_links = $show_internal_links
+			? self::find_internal_link_candidates( $site_id, $url, $norm_path, $query )
+			: array();
+
+		// Deterministic Root-Cause Action Plan (works even without Gemini API Key).
+		$det_actions     = array();
+		$det_diagnosis   = '';
+		$cta_snippet     = '';
+		$faq_snippet     = '';
+
+		if ( 'cro' === $issue_type ) {
+			$gaps_lbl = array();
+			if ( empty( $cro_audit['has_above_fold_cta'] ) ) {
+				$gaps_lbl[]    = 'thiếu nút CTA Above-the-fold';
+				$det_actions[] = 'Đưa nút CTA chính ("Đặt Tour / Nhận Báo Giá") + tóm tắt giá/ưu đãi lên ngay màn hình đầu tiên (Above-the-fold), rút gọn đoạn mở bài <= 3 dòng.';
+				$cta_snippet   = "<div class=\"swa-hero-cta\" style=\"padding:16px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;margin:14px 0;\">\n"
+					. "  <p style=\"margin:0 0 10px;font-weight:600;\">Giá từ <strong>... / khách</strong> · Khởi hành hàng ngày · Hủy miễn phí trước 24h</p>\n"
+					. "  <div style=\"display:flex;gap:10px;flex-wrap:wrap;\">\n"
+					. "    <a href=\"#booking-form\" class=\"button primary\" style=\"padding:10px 18px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none;font-weight:700;\">Đặt Tour Ngay</a>\n"
+					. "    <a href=\"https://wa.me/YOUR_NUMBER\" target=\"_blank\" rel=\"noopener\" style=\"padding:10px 18px;border:1px solid #0f766e;color:#0f766e;border-radius:6px;text-decoration:none;font-weight:600;\">Chat WhatsApp / Tư vấn</a>\n"
+					. "  </div>\n"
+					. "</div>";
+			}
+			if ( empty( $cro_audit['has_booking_form'] ) ) {
+				$gaps_lbl[]    = 'chưa có Form đặt dịch vụ trực tiếp';
+				$det_actions[] = 'Bổ sung Form đặt tour / nhận báo giá ngắn (Họ tên, SĐT/WhatsApp, Ngày đi, Số khách) ở vị trí dễ thấy hoặc gắn neo #booking-form cho nút CTA đầu trang.';
+			}
+			if ( empty( $cro_audit['has_whatsapp_or_chat'] ) ) {
+				$gaps_lbl[]    = 'thiếu nút Chat nhanh (WhatsApp/Zalo)';
+				$det_actions[] = 'Gắn nút Chat nhanh (WhatsApp / Zalo / Gọi ngay) nổi ở góc màn hình và ngay cạnh CTA đầu trang.';
+			}
+			if ( empty( $cro_audit['has_pricing_info'] ) ) {
+				$gaps_lbl[]    = 'thiếu thông tin giá minh bạch';
+				$det_actions[] = 'Hiển thị rõ khoảng giá hoặc bảng giá khởi điểm ngay trên màn hình đầu tiên để khách ra quyết định nhanh.';
+			}
+			if ( empty( $cro_audit['has_trust_signals'] ) ) {
+				$gaps_lbl[]    = 'thiếu tín hiệu tin cậy';
+				$det_actions[] = 'Thêm thanh Trust Bar (điểm đánh giá 4.9/5, số lượng khách đã phục vụ, chính sách hủy miễn phí) ngay dưới nút CTA.';
+			}
+			if ( $missing_faq ) {
+				$gaps_lbl[]    = empty( $has_faq_schema ) ? 'thiếu FAQPage Schema JSON-LD' : 'thiếu mục FAQ hiển thị';
+				$det_actions[] = empty( $has_faq_schema )
+					? 'Gắn FAQPage Schema JSON-LD (qua Rank Math/Yoast FAQ Block hoặc dán đoạn JSON-LD mẫu bên dưới) để giải đáp thắc mắc trước khi đặt tour.'
+					: 'Hiển thị mục Câu hỏi thường gặp (H2/H3) trực tiếp trên trang để khớp với FAQPage Schema.';
+			}
+			if ( empty( $cro_audit['has_commercial_schema'] ) ) {
+				$det_actions[] = 'Bổ sung Schema JSON-LD thương mại (TouristTrip / Product / Service + AggregateRating) để tăng độ tin cậy trên SERP.';
+			}
+			$det_diagnosis = ! empty( $gaps_lbl )
+				? 'Trang đang đón đúng traffic có nhu cầu nhưng chưa tạo chuyển đổi do: ' . implode( ', ', $gaps_lbl ) . '.'
+				: 'Các tín hiệu CRO cơ bản đã có mặt; hãy kiểm tra lại vị trí hiển thị thực tế trên mobile (Above-the-fold) và tốc độ phản hồi của Form/Chat.';
+		} elseif ( 'ctr' === $issue_type ) {
+			$ctr_gaps = array();
+			if ( 0 === $title_len || $title_len < 30 || $title_len > 62 ) {
+				$ctr_gaps[]    = "SEO Title ({$title_len} ký tự, chuẩn 50–60)";
+				$det_actions[] = "Viết lại SEO Title chuẩn 50–60 ký tự, đặt '{$primary_kw}' ở nửa đầu kèm lợi ích/năm " . gmdate( 'Y' ) . '/giá ưu đãi để tăng tỷ lệ click.';
+			}
+			if ( 0 === $meta_len || $meta_len > 155 || $meta_echoes_title ) {
+				$ctr_gaps[]    = $meta_echoes_title ? 'Meta Description lặp lại SEO Title' : "Meta Description ({$meta_len} ký tự, chuẩn 120–155)";
+				$det_actions[] = 'Viết Meta Description 120–155 ký tự nêu rõ USP, giá khởi điểm/ưu đãi và CTA thu hút click trên SERP.';
+			}
+			if ( $missing_faq ) {
+				$ctr_gaps[]    = 'thiếu FAQ/FAQPage Schema';
+				$det_actions[] = 'Bổ sung FAQPage Schema JSON-LD để tăng cơ hội hiển thị Rich Snippet mở rộng diện tích trên Google.';
+			}
+			if ( empty( $cro_audit['has_commercial_schema'] ) ) {
+				$det_actions[] = 'Bổ sung AggregateRating / Offer Schema để hiển thị sao đánh giá & giá trên kết quả tìm kiếm.';
+			}
+			$det_diagnosis = ! empty( $ctr_gaps )
+				? 'CTR thấp do đoạn hiển thị SERP (Snippet) chưa tối ưu: ' . implode( ', ', $ctr_gaps ) . '.'
+				: 'Title & Meta hiện tại đã đúng độ dài chuẩn; hãy thử nghiệm viết lại tiêu đề theo hướng nêu lợi ích cụ thể/con số để nổi bật hơn Top 3 đối thủ.';
+		} elseif ( 'technical' === $issue_type ) {
+			$det_diagnosis = 'Trang đang gặp rào cản kỹ thuật (Index / Canonical / HTTP Status / HTML size) cần xử lý trước khi tối ưu nội dung.';
+			$det_actions[] = 'Kiểm tra và khắc phục đúng lỗi kỹ thuật nêu trong Nguyên nhân gốc (HTTP Status, thẻ noindex, Canonical tự trỏ hoặc dung lượng HTML < 2MB).';
+			$det_actions[] = 'Sau khi sửa, dùng Google Search Console -> URL Inspection -> Test Live URL & Request Indexing.';
+		} elseif ( 'cannibalization' === $issue_type ) {
+			$det_diagnosis = 'Từ khóa mục tiêu đang có dấu hiệu trùng lặp / lệch intent với trang trụ cột khác trên website.';
+			$det_actions[] = 'Xác định 1 URL trụ cột duy nhất cho từ khóa chính; các trang phụ đặt Internal Link anchor chính xác trỏ về URL trụ cột.';
+			$det_actions[] = 'Nếu trang hiện tại không phải trang đích chính, điều chỉnh lại Title/H1 theo góc độ hẹp hơn hoặc gộp bài + Redirect 301.';
+		} else {
+			$content_gaps = array();
+			if ( ! $kw_in_title ) {
+				$content_gaps[] = 'từ khóa chưa có trong SEO Title';
+				$det_actions[]  = "Đưa từ khóa '{$primary_kw}' vào nửa đầu SEO Title tự nhiên (50–60 ký tự).";
+			}
+			if ( ! $kw_in_h1 ) {
+				$content_gaps[] = 'từ khóa chưa có trong H1';
+				$det_actions[]  = "Cập nhật thẻ H1 chứa tự nhiên '{$primary_kw}'.";
+			}
+			if ( $word_count < 600 ) {
+				$content_gaps[] = "nội dung còn ngắn ({$word_count} từ)";
+				$det_actions[]  = 'Mở rộng nội dung chuyên sâu theo các query liên quan từ GSC (bảng giá, lịch trình, lưu ý thực tế) đạt >= 800–1,200 từ.';
+			}
+			if ( $missing_faq ) {
+				$content_gaps[] = 'thiếu FAQ/FAQPage Schema';
+				$det_actions[]  = 'Bổ sung mục FAQ (3–5 câu hỏi thực tế) + FAQPage Schema JSON-LD cuối bài.';
+			}
+			if ( ! empty( $internal_links ) ) {
+				$det_actions[] = 'Đặt Internal Link từ 3–5 bài viết liên quan bên dưới trỏ về trang này với anchor text đa dạng.';
+			}
+			$det_diagnosis = ! empty( $content_gaps )
+				? 'Trang cần củng cố tín hiệu On-page & chiều sâu nội dung: ' . implode( ', ', $content_gaps ) . '.'
+				: 'Cấu trúc từ khóa cơ bản đã ổn; tập trung bổ sung chiều sâu nội dung theo các query ngữ nghĩa và Internal Link từ các bài vệ tinh.';
+		}
+
+		// Generate ready-to-paste FAQPage JSON-LD snippet when FAQ Schema is missing on CRO/CTR/Content tasks.
+		if ( ! $has_faq_schema && in_array( $issue_type, array( 'cro', 'ctr', 'content' ), true ) ) {
+			$faq_qs = array();
+			foreach ( array_merge( $h3_list, $h2_list ) as $hd ) {
+				$hd_trim = trim( $hd );
+				if ( false === strpos( $hd_trim, '?' ) || mb_strlen( $hd_trim ) < 15 ) {
+					continue;
+				}
+				if ( preg_match( '/^(?:what are you looking for|ready to|need help|have questions)\??$/i', $hd_trim ) ) {
+					continue;
+				}
+				if ( count( $faq_qs ) < 4 ) {
+					$faq_qs[] = $hd_trim;
+				}
+			}
+			if ( empty( $faq_qs ) ) {
+				$topic_lbl = '' !== $primary_kw ? $primary_kw : ( '' !== $title ? $title : 'this tour' );
+				$faq_qs    = array(
+					"How much does {$topic_lbl} cost and what is included?",
+					"How can I book {$topic_lbl} and what is the cancellation policy?",
+					"What is the best time and pickup arrangement for {$topic_lbl}?",
+				);
+			}
+			$faq_entities = array();
+			foreach ( $faq_qs as $fq ) {
+				$faq_entities[] = array(
+					'@type'          => 'Question',
+					'name'           => $fq,
+					'acceptedAnswer' => array(
+						'@type' => 'Answer',
+						'text'  => 'Cập nhật câu trả lời ngắn gọn, rõ ràng (1–3 câu) khớp với nội dung hiển thị trên trang.',
+					),
+				);
+			}
+			$faq_json_obj = array(
+				'@context'   => 'https://schema.org',
+				'@type'      => 'FAQPage',
+				'mainEntity' => $faq_entities,
+			);
+			$faq_snippet  = "<script type=\"application/ld+json\">\n" . wp_json_encode( $faq_json_obj, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT ) . "\n</script>";
+		}
+
+		$deterministic_plan = array(
+			'diagnosis'          => $det_diagnosis,
+			'actions'            => $det_actions,
+			'cta_html_snippet'   => $cta_snippet,
+			'faq_schema_snippet' => $faq_snippet,
+		);
 
 		// Gemini AI: Heading H2/H3 improvements + copy-ready in-depth SEO section.
 		$ai_data    = null;
@@ -806,9 +1017,23 @@ class SWA_Content {
 			$sem_list = array_map( static fn( $q ) => $q['query'], array_slice( $top_queries, 0, 6 ) );
 			$excerpt  = mb_substr( $plain_text, 0, 2200 );
 
-			$prompt = "You are a Senior On-page SEO Strategist helping a Page 2 URL break into Top 10 on Google.\n"
+			$task_ctx_block = '';
+			if ( '' !== trim( $task_title ) || '' !== trim( $task_cause ) ) {
+				$task_ctx_block = "ACTIVE ISSUE TASK CONTEXT (CRITICAL - TAILOR ALL SUGGESTIONS TO THIS ROOT CAUSE):\n"
+					. '- Issue Title: ' . ( '' !== trim( $task_title ) ? $task_title : 'N/A' ) . "\n"
+					. '- Issue Root Cause / Diagnosis: ' . ( '' !== trim( $task_cause ) ? $task_cause : 'N/A' ) . "\n\n";
+			}
+
+			$prompt = "You are a Senior On-page, Technical & SXO/CRO SEO Strategist.\n"
+				. "TASK: Analyze the target URL and provide concrete, root-cause-aligned recommendations.\n"
+				. $task_ctx_block
+				. "STRICT ALIGNMENT RULES:\n"
+				. "- Every recommendation MUST directly address the Active Issue Task Context & Root Cause above (if provided). Do NOT force generic 'Push Top 10' heading/section rewrites if the root cause is CTR/Title-Meta, Technical (404/noindex/canonical), CRO/0-conversion, or Keyword Mapping mismatch.\n"
+				. "- If the issue is CTR / Title / Meta, focus `tailored_actions` on rewriting SEO Title (50-60 chars) & Meta Description (120-155 chars) and leave `deep_section_html` empty.\n"
+				. "- If the issue is CRO / 0-conversion, focus `tailored_actions` and `cro_tips` on exact Above-the-fold CTA, pricing clarity, WhatsApp/Form, and trust bar placement.\n"
+				. "- If the issue is Content / Page 2 / Traffic Drop / Missing Section, provide concrete `heading_replacements` and `deep_section_html`.\n"
 				. "LANGUAGE RULES:\n"
-				. "- Write `heading_diagnosis`, `insert_location`, `heading_replacements[].action`, `heading_replacements[].reason`, and `internal_link_tips` in VIETNAMESE.\n"
+				. "- Write `issue_focus_diagnosis`, `tailored_actions`, `heading_diagnosis`, `insert_location`, `heading_replacements[].action`, `heading_replacements[].reason`, `cro_tips`, and `internal_link_tips` in VIETNAMESE.\n"
 				. "- Write `heading_replacements[].new_heading`, `deep_section_title`, and `deep_section_html` in the SAME language as the webpage content.\n"
 				. "- ANTI-AI RULES (WP:AISIGNS): In `deep_section_html` and headings, write naturally like a human editor; FORBID inflated symbolism (`testament`, `pivotal`, `rich cultural heritage`), AI buzzwords (`delve`, `intricate`, `tapestry`, `foster`, `vibrant`, `bustling`, `nestled`), trailing `-ing` tack-ons (`...thereby highlighting...`), negative parallelisms (`It's not just X; it's Y`), mechanical Rule-of-Three triplets, and `—`/`–`.\n"
 				. "Target URL: {$url}\n"
@@ -823,16 +1048,17 @@ class SWA_Content {
 				. "Page Excerpt:\n{$excerpt}\n\n"
 				. "Return ONLY valid JSON with these exact keys:\n"
 				. "{\n"
-				. "  \"heading_diagnosis\": \"2 sentences in Vietnamese explaining the exact heading issue\",\n"
+				. "  \"issue_focus_diagnosis\": \"2 sentences in Vietnamese directly linking the page scan findings to the Issue Root Cause\",\n"
+				. "  \"tailored_actions\": [\"Concrete step 1 fixing the root cause...\", \"Concrete step 2...\"],\n"
+				. "  \"heading_diagnosis\": \"2 sentences in Vietnamese explaining the heading issue (or empty string if headings are already fine for this issue)\",\n"
 				. "  \"heading_replacements\": [\n"
-				. "    {\"action\": \"Sửa / Nâng cấp\", \"current_heading\": \"Exact existing H2/H3 from Current H2/H3 above\", \"new_heading\": \"H2: ...\", \"reason\": \"Lý do ngắn gọn\"},\n"
-				. "    {\"action\": \"Thêm mới\", \"current_heading\": \"Ngay dưới mục H3: ...\", \"new_heading\": \"H2: ...\", \"reason\": \"Lý do ngắn gọn\"}\n"
+				. "    {\"action\": \"Sửa / Nâng cấp\", \"current_heading\": \"Exact existing H2/H3 from Current H2/H3 above\", \"new_heading\": \"H2: ...\", \"reason\": \"Lý do ngắn gọn\"}\n"
 				. "  ],\n"
-				. "  \"insert_location\": \"Exact instruction in Vietnamese telling which existing H2/H3 to paste the new section right after\",\n"
-				. "  \"deep_section_title\": \"Compelling H2 title containing target keyword naturally\",\n"
-				. "  \"deep_section_html\": \"Complete ready-to-paste HTML section (<h2>, <p>, <h3>, <ul><li>) ~200 words rich in semantic context and practical details\",\n"
+				. "  \"insert_location\": \"Exact instruction in Vietnamese telling which existing H2/H3 to paste the new section right after (or empty string if not needed)\",\n"
+				. "  \"deep_section_title\": \"Compelling H2 title containing target keyword naturally (or empty string if not needed)\",\n"
+				. "  \"deep_section_html\": \"Complete ready-to-paste HTML section (<h2>, <p>, <h3>, <ul><li>) ~200 words ONLY when content/heading expansion is needed for the root cause, else empty string\",\n"
 				. "  \"internal_link_tips\": [\"Tip 1 in Vietnamese\", \"Tip 2 in Vietnamese\"],\n"
-				. "  \"cro_tips\": [\"1-2 concrete conversion/SXO fixes in Vietnamese based on false CRO/SXO signals above\"]\n"
+				. "  \"cro_tips\": [\"1-2 concrete conversion/SXO fixes in Vietnamese when relevant to the root cause or false CRO signals\"]\n"
 				. '}';
 
 			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
@@ -853,30 +1079,42 @@ class SWA_Content {
 				$body    = json_decode( wp_remote_retrieve_body( $api_resp ), true );
 				$raw_txt = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
 				$parsed  = json_decode( $raw_txt, true );
-				if ( is_array( $parsed ) && ! empty( $parsed['deep_section_html'] ) ) {
+				if ( is_array( $parsed ) && ( ! empty( $parsed['issue_focus_diagnosis'] ) || ! empty( $parsed['tailored_actions'] ) || ! empty( $parsed['deep_section_html'] ) ) ) {
 					$ai_data = $parsed;
 				}
 			}
 		}
 
 		$result = array(
-			'url'            => $url,
-			'path'           => $norm_path,
-			'query'          => $query,
-			'scanned_at'     => current_time( 'mysql' ),
-			'title'          => $title,
-			'h1'             => $h1_list,
-			'h2'             => $h2_list,
-			'h3'             => $h3_list,
-			'word_count'     => $word_count,
-			'kw_in_title'    => $kw_in_title,
-			'kw_in_h1'       => $kw_in_h1,
-			'kw_in_h2'       => $kw_in_h2,
-			'kw_count'       => $kw_count,
-			'top_queries'    => $top_queries,
-			'internal_links' => $internal_links,
-			'cro_audit'      => $cro_audit,
-			'ai'             => $ai_data,
+			'url'                   => $url,
+			'path'                  => $norm_path,
+			'query'                 => $query,
+			'task_title'            => $task_title,
+			'task_cause'            => $task_cause,
+			'issue_type'            => $issue_type,
+			'show_internal_links'   => $show_internal_links,
+			'scanned_at'            => current_time( 'mysql' ),
+			'title'                 => $title,
+			'title_len'             => $title_len,
+			'meta_desc'             => $meta_desc,
+			'meta_len'              => $meta_len,
+			'meta_echoes_title'     => $meta_echoes_title,
+			'has_faq_schema'        => $has_faq_schema,
+			'has_faq_section'       => $has_faq_section,
+			'has_commercial_schema' => ! empty( $cro_audit['has_commercial_schema'] ),
+			'h1'                    => $h1_list,
+			'h2'                    => $h2_list,
+			'h3'                    => $h3_list,
+			'word_count'            => $word_count,
+			'kw_in_title'           => $kw_in_title,
+			'kw_in_h1'              => $kw_in_h1,
+			'kw_in_h2'              => $kw_in_h2,
+			'kw_count'              => $kw_count,
+			'top_queries'           => $top_queries,
+			'internal_links'        => $internal_links,
+			'cro_audit'             => $cro_audit,
+			'deterministic_plan'    => $deterministic_plan,
+			'ai'                    => $ai_data,
 		);
 
 		update_post_meta( $site_id, $cache_key, wp_slash( wp_json_encode( $result, JSON_UNESCAPED_UNICODE ) ) );

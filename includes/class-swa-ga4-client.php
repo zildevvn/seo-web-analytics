@@ -136,26 +136,37 @@ class SWA_GA4_Client {
 		string $property_id,
 		string $start_date,
 		string $end_date,
-		int $limit = 100
+		int $limit = 100,
+		bool $organic_only = true
 	) {
 		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
 
 		$payload = array(
-			'dateRanges'      => array(
+			'dateRanges' => array(
 				array(
 					'startDate' => $start_date,
 					'endDate'   => $end_date,
 				),
 			),
-			'dimensions'      => array(
+			'dimensions' => array(
 				array( 'name' => 'eventName' ),
 			),
-			'metrics'         => array(
+			'metrics'    => array(
 				array( 'name' => 'eventCount' ),
 				array( 'name' => 'totalUsers' ),
 				array( 'name' => 'keyEvents' ),
 			),
-			'dimensionFilter' => array(
+			'orderBys'   => array(
+				array(
+					'metric' => array( 'metricName' => 'eventCount' ),
+					'desc'   => true,
+				),
+			),
+			'limit'      => (string) $limit,
+		);
+
+		if ( $organic_only ) {
+			$payload['dimensionFilter'] = array(
 				'filter' => array(
 					'fieldName'    => 'sessionDefaultChannelGroup',
 					'stringFilter' => array(
@@ -163,9 +174,8 @@ class SWA_GA4_Client {
 						'value'     => 'Organic Search',
 					),
 				),
-			),
-			'limit'           => (string) $limit,
-		);
+			);
+		}
 
 		$response = wp_remote_post(
 			$endpoint,
@@ -392,6 +402,189 @@ class SWA_GA4_Client {
 			}
 		);
 
+		return array_slice( $rows, 0, $limit );
+	}
+
+	/**
+	 * Run GA4 Realtime Report (last 30 minutes) by eventName so just-fired GTM/GA4 events appear immediately.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_realtime_events_report(
+		string $access_token,
+		string $property_id,
+		int $limit = 100
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runRealtimeReport';
+
+		$payload = array(
+			'dimensions' => array(
+				array( 'name' => 'eventName' ),
+			),
+			'metrics'    => array(
+				array( 'name' => 'eventCount' ),
+			),
+			'orderBys'   => array(
+				array(
+					'metric' => array( 'metricName' => 'eventCount' ),
+					'desc'   => true,
+				),
+			),
+			'limit'      => (string) $limit,
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 20,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi GA4 Realtime API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_realtime_error', 'GA4 Realtime API (' . $code . '): ' . $msg );
+		}
+
+		$rows = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$ename = (string) ( $row['dimensionValues'][0]['value'] ?? '' );
+				if ( '' === $ename ) {
+					continue;
+				}
+				$rows[] = array(
+					'event_name'  => $ename,
+					'event_count' => (int) ( $row['metricValues'][0]['value'] ?? 0 ),
+					'users'       => 0,
+					'key_events'  => 0,
+				);
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Run a GA4 report breaking down CTA/WhatsApp/Call/Form events by pagePath + eventName + channel.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function run_page_cta_events_report(
+		string $access_token,
+		string $property_id,
+		string $start_date,
+		string $end_date,
+		int $limit = 150
+	) {
+		$endpoint = self::API_BASE . rawurlencode( $property_id ) . ':runReport';
+
+		$payload = array(
+			'dateRanges'      => array(
+				array(
+					'startDate' => $start_date,
+					'endDate'   => $end_date,
+				),
+			),
+			'dimensions'      => array(
+				array( 'name' => 'pagePath' ),
+				array( 'name' => 'eventName' ),
+				array( 'name' => 'sessionDefaultChannelGroup' ),
+			),
+			'metrics'         => array(
+				array( 'name' => 'eventCount' ),
+				array( 'name' => 'keyEvents' ),
+				array( 'name' => 'totalUsers' ),
+			),
+			'dimensionFilter' => array(
+				'filter' => array(
+					'fieldName'    => 'eventName',
+					'stringFilter' => array(
+						'matchType'     => 'PARTIAL_REGEXP',
+						'value'         => '(whatsapp|wa[._-]?me|tawk|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)',
+						'caseSensitive' => false,
+					),
+				),
+			),
+			'orderBys'        => array(
+				array(
+					'metric' => array( 'metricName' => 'eventCount' ),
+					'desc'   => true,
+				),
+			),
+			'limit'           => (string) max( $limit, 150 ),
+		);
+
+		$response = wp_remote_post(
+			$endpoint,
+			array(
+				'timeout' => 25,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . $access_token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'    => wp_json_encode( $payload ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code ) {
+			$msg = $body['error']['message'] ?? __( 'Lỗi khi gọi GA4 Page CTA Events API.', 'seo-web-analytics' );
+			return new WP_Error( 'swa_ga4_error', 'GA4 Page CTA API (' . $code . '): ' . $msg );
+		}
+
+		$agg = array();
+		if ( ! empty( $body['rows'] ) && is_array( $body['rows'] ) ) {
+			foreach ( $body['rows'] as $row ) {
+				$d_vals  = $row['dimensionValues'] ?? array();
+				$m_vals  = $row['metricValues'] ?? array();
+				$raw_p   = (string) ( $d_vals[0]['value'] ?? '/' );
+				$ev_name = (string) ( $d_vals[1]['value'] ?? '' );
+				$channel = (string) ( $d_vals[2]['value'] ?? '' );
+				if ( '' === $ev_name ) {
+					continue;
+				}
+				$norm_p = SWA_Sync::normalize_path( $raw_p );
+				$key    = $norm_p . '|' . $ev_name;
+				if ( ! isset( $agg[ $key ] ) ) {
+					$agg[ $key ] = array(
+						'page_path'      => $norm_p,
+						'event_name'     => $ev_name,
+						'event_count'    => 0,
+						'organic_count'  => 0,
+						'key_events'     => 0,
+						'users'          => 0,
+					);
+				}
+				$cnt = (int) ( $m_vals[0]['value'] ?? 0 );
+				$ke  = (int) ( $m_vals[1]['value'] ?? 0 );
+				$usr = (int) ( $m_vals[2]['value'] ?? 0 );
+				$agg[ $key ]['event_count'] += $cnt;
+				$agg[ $key ]['key_events']  += $ke;
+				$agg[ $key ]['users']       += $usr;
+				if ( 0 === strcasecmp( $channel, 'Organic Search' ) ) {
+					$agg[ $key ]['organic_count'] += $cnt;
+				}
+			}
+		}
+
+		$rows = array_values( $agg );
+		usort( $rows, static fn( $a, $b ) => $b['event_count'] <=> $a['event_count'] );
 		return array_slice( $rows, 0, $limit );
 	}
 }

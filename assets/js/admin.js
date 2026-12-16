@@ -74,6 +74,7 @@
 			const data = res.data;
 			cachedDashboardData = data;
 			cachedConversionBreakdown = Array.isArray(data.conversion_breakdown) ? data.conversion_breakdown : [];
+			cachedCtaPageEvents = Array.isArray(data.cta_page_events) ? data.cta_page_events : [];
 			cachedTopConverting = Array.isArray(data.behavior?.top_converting) ? data.behavior.top_converting : [];
 			if (data.period) {
 				$('#swa-period-label').text(`${data.period.start} → ${data.period.end}`);
@@ -93,6 +94,7 @@
 			updatePriorityCounts(data.priority_counts || {});
 			renderActionsTable();
 			renderPostFixReport(data.post_fix_report || {});
+			renderGa4CtaOverviewKPIs(data.behavior?.events || [], data.behavior?.all_events || []);
 			renderBehaviorTab(data.behavior || {});
 			renderContentTab(data.content_performance || {}, data.content_clusters || [], data.content_audit || [], data.content_audit_at || '');
 			renderTechnicalTab(data.technical_audit || {}, data.annotations || []);
@@ -145,6 +147,158 @@
 		$('#swa-gsc-kpis').html(buildHtml(gscCards));
 		$('#swa-ga4-kpis').html(buildHtml(ga4Cards));
 	};
+
+	const classifyGa4Events = (events = []) => {
+		const eventCatalog = {
+			whatsapp_click: { label: 'Bấm nút WhatsApp', cat: 'WhatsApp', isCta: true },
+			click_tawkto: { label: 'Bấm nút Tawk.to', cat: 'Tawk.to', isCta: true },
+			phone_call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
+			phone_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
+			call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
+			booking_submit: { label: 'Gửi đơn Đặt tour', cat: 'Đặt tour', isCta: true },
+			begin_checkout: { label: 'Bắt đầu đặt tour (Checkout)', cat: 'Đặt tour', isCta: true },
+			purchase: { label: 'Hoàn tất đặt tour', cat: 'Đặt tour', isCta: true },
+			contact_form_submit: { label: 'Gửi Form liên hệ', cat: 'Form', isCta: true },
+			form_submit: { label: 'Gửi Form trên web', cat: 'Form', isCta: true },
+			generate_lead: { label: 'Tạo Lead (Chuyển đổi)', cat: 'Form', isCta: true },
+			cta_click: { label: 'Bấm nút CTA', cat: 'CTA', isCta: true },
+			click: { label: 'Click link ra ngoài (GA4 tự đo)', cat: 'CTA', isCta: true },
+			form_start: { label: 'Bắt đầu điền Form (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
+			page_view: { label: 'Xem trang (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
+			session_start: { label: 'Bắt đầu phiên (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
+			first_visit: { label: 'Lần đầu truy cập (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
+			user_engagement: { label: 'Tương tác phiên (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
+			scroll: { label: 'Cuộn trang 90% (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false }
+		};
+		const catTotals = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt tour': 0, 'CTA': 0 };
+		const catKeyEvents = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt tour': 0, 'CTA': 0 };
+		const catEventNames = { 'WhatsApp': [], 'Tawk.to': [], 'Gọi điện': [], 'Form': [], 'Đặt tour': [], 'CTA': [] };
+		const waRegex = /(whatsapp|wa[._-]?me)/i;
+		const tawkRegex = /tawk/i;
+		const ctaRegex = /(whatsapp|tawk|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)/i;
+
+		const mappedEvents = (Array.isArray(events) ? events : []).map((ev) => {
+			let meta = eventCatalog[ev.event_name];
+			if (!meta) {
+				const ename = String(ev.event_name || '');
+				if (waRegex.test(ename)) {
+					meta = { label: `Click WhatsApp (${ename})`, cat: 'WhatsApp', isCta: true };
+				} else if (tawkRegex.test(ename)) {
+					meta = { label: `Click Tawk.to (${ename})`, cat: 'Tawk.to', isCta: true };
+				} else {
+					const isCta = ctaRegex.test(ename) || Number(ev.key_events || 0) > 0;
+					meta = { label: ename, cat: isCta ? 'CTA' : 'Khác', isCta };
+				}
+			}
+			if (catTotals[meta.cat] !== undefined) {
+				catTotals[meta.cat] += Number(ev.event_count || 0);
+				catKeyEvents[meta.cat] += Number(ev.key_events || 0);
+				if (ev.event_name && !catEventNames[meta.cat].includes(ev.event_name)) {
+					catEventNames[meta.cat].push(ev.event_name);
+				}
+			}
+			return { ...ev, meta };
+		});
+		return { catTotals, catKeyEvents, catEventNames, mappedEvents };
+	};
+
+	const renderGa4CtaOverviewKPIs = (events = [], allEvents = []) => {
+		const $grid = $('#swa-ga4-cta-kpis');
+		if (!$grid.length) return;
+		const org = classifyGa4Events(events);
+		const all = classifyGa4Events(allEvents);
+
+		const orgCta = org.catTotals['Đặt tour'] + org.catTotals['CTA'];
+		const allCta = all.catTotals['Đặt tour'] + all.catTotals['CTA'];
+		const orgCtaKe = org.catKeyEvents['Đặt tour'] + org.catKeyEvents['CTA'];
+		const allCtaKe = all.catKeyEvents['Đặt tour'] + all.catKeyEvents['CTA'];
+		const mergeNames = (a, b) => [...new Set([...(a || []), ...(b || [])])];
+
+		const cards = [
+			{ cat: 'WhatsApp', title: 'WhatsApp / Chat', orgCount: org.catTotals['WhatsApp'], allCount: all.catTotals['WhatsApp'], ke: org.catKeyEvents['WhatsApp'] || all.catKeyEvents['WhatsApp'], names: mergeNames(org.catEventNames['WhatsApp'], all.catEventNames['WhatsApp']), tone: 'emerald', icon: svgIcons.sessions },
+			{ cat: 'Tawk.to', title: 'Tawk.to / Chat', orgCount: org.catTotals['Tawk.to'], allCount: all.catTotals['Tawk.to'], ke: org.catKeyEvents['Tawk.to'] || all.catKeyEvents['Tawk.to'], names: mergeNames(org.catEventNames['Tawk.to'], all.catEventNames['Tawk.to']), tone: '', icon: svgIcons.clicks },
+			{ cat: 'Form', title: 'Gửi Form / Lead', orgCount: org.catTotals['Form'], allCount: all.catTotals['Form'], ke: org.catKeyEvents['Form'] || all.catKeyEvents['Form'], names: mergeNames(org.catEventNames['Form'], all.catEventNames['Form']), tone: 'amber', icon: svgIcons.engRate },
+			{ cat: 'CTA', title: 'Đặt tour / CTA khác', orgCount: orgCta, allCount: allCta, ke: orgCtaKe || allCtaKe, names: mergeNames([...org.catEventNames['Đặt tour'], ...org.catEventNames['CTA']], [...all.catEventNames['Đặt tour'], ...all.catEventNames['CTA']]), tone: 'emerald', icon: svgIcons.revenue }
+		];
+
+		$grid.html(cards.map((c) => {
+			const keTxt = c.ke > 0 ? ` · <span class="swa-delta-up">${fmtNum(c.ke)} chuyển đổi</span>` : '';
+			const seoSub = `Organic Search: <strong class="${c.orgCount > 0 ? 'swa-delta-up' : ''}">${fmtNum(c.orgCount)}</strong> lần${keTxt}`;
+			return `
+				<div class="swa-kpi-card swa-cta-overview-card" data-ctacat="${escHtml(c.cat)}" style="cursor:pointer;" title="Bấm để xem danh sách các trang được click bên dưới">
+					<div class="swa-kpi-top">
+						<span class="swa-kpi-title">${escHtml(c.title)}</span>
+						<span class="swa-kpi-icon ${c.tone ? 'swa-kpi-icon--' + c.tone : ''}" aria-hidden="true">${c.icon}</span>
+					</div>
+					<div class="swa-kpi-value">${fmtNum(c.allCount)} <span style="font-size:13.5px;font-weight:600;color:#475569;">lần click</span></div>
+					<div class="swa-kpi-delta">${seoSub}</div>
+				</div>
+			`;
+		}).join(''));
+	};
+
+	let activeCtaCatFilter = 'ALL';
+	const renderCtaPagesSection = (catFilter = activeCtaCatFilter, shouldScroll = false) => {
+		activeCtaCatFilter = catFilter || 'ALL';
+		const $card = $('#swa-cta-pages-card');
+		if (!$card.length) return;
+
+		$('#swa-cta-cat-pills .swa-pill').removeClass('is-active');
+		$(`#swa-cta-cat-pills .swa-pill[data-ctacat="${activeCtaCatFilter}"]`).addClass('is-active');
+
+		const { mappedEvents } = classifyGa4Events(cachedCtaPageEvents);
+		const filtered = mappedEvents.filter((r) => {
+			if (activeCtaCatFilter === 'ALL') return true;
+			if (activeCtaCatFilter === 'CTA') return r.meta.cat === 'CTA' || r.meta.cat === 'Đặt tour';
+			return r.meta.cat === activeCtaCatFilter;
+		});
+
+		const catTitleMap = {
+			ALL: 'Tất cả Sự kiện Tương tác GA4',
+			WhatsApp: 'WhatsApp / Chat',
+			'Tawk.to': 'Tawk.to / Chat',
+			Form: 'Gửi Form / Lead',
+			CTA: 'Đặt tour / CTA khác'
+		};
+		$('#swa-cta-pages-title').text(`Thống kê các Trang được click — ${catTitleMap[activeCtaCatFilter] || activeCtaCatFilter}`);
+		$('#swa-cta-pages-sub').text(`Hiển thị ${filtered.length} dòng dữ liệu theo URL (tất cả nguồn truy cập + tách riêng Organic Search).`);
+
+		if (!filtered.length) {
+			$('#swa-cta-pages-tbody').html(`
+				<tr><td colspan="6" style="color:var(--swa-color-muted);">
+					Chưa có dữ liệu phân bổ theo từng URL cho nhóm này (nếu sự kiện vừa phát sinh ở Realtime trong vài phút gần đây, GA4 cần 2–12 giờ để phân bổ về từng đường dẫn trang; hãy bấm <strong>Đồng bộ ngay</strong> sau).
+				</td></tr>
+			`);
+		} else {
+			$('#swa-cta-pages-tbody').html(filtered.map((r) => `
+				<tr>
+					<td><strong>${escHtml(r.page_path || '/')}</strong></td>
+					<td>
+						<span class="swa-badge swa-badge--A">${escHtml(r.meta.cat)}</span>
+						<code style="font-size:11px;margin-left:4px;">${escHtml(r.event_name)}</code>
+					</td>
+					<td class="is-num"><strong>${fmtNum(r.event_count)}</strong></td>
+					<td class="is-num">${fmtNum(r.organic_count)}</td>
+					<td class="is-num">${fmtNum(r.key_events)}</td>
+					<td class="is-num">${fmtNum(r.users)}</td>
+				</tr>
+			`).join(''));
+		}
+
+		$card.show();
+		if (shouldScroll) {
+			$('html, body').animate({ scrollTop: Math.max(0, $card.offset().top - 48) }, 320);
+		}
+	};
+
+	$(document).on('click', '.swa-cta-overview-card', function () {
+		const cat = $(this).data('ctacat') || 'ALL';
+		renderCtaPagesSection(cat, true);
+	});
+
+	$(document).on('click', '#swa-cta-cat-pills .swa-pill', function () {
+		renderCtaPagesSection($(this).data('ctacat') || 'ALL', false);
+	});
 
 	const isUrlHealthMatch = (row, key) => {
 		const pos = Number(row.position || 0);
@@ -840,7 +994,7 @@
 						</select>
 					</td>
 					<td style="text-align:center;white-space:nowrap;">
-						${a.target_url ? `<button type="button" class="swa-btn swa-btn--primary swa-top10-scan-btn" data-url="${escHtml(a.target_url)}" data-query="${escHtml(a.target_query || '')}" style="height:28px;padding:0 8px;font-size:11.5px;margin-right:4px;" title="Quét Heading, Section chuyên sâu & 3–5 Internal Link">Quét &amp; Gợi ý</button>` : ''}
+						${a.target_url ? `<button type="button" class="swa-btn swa-btn--primary swa-top10-scan-btn" data-url="${escHtml(a.target_url)}" data-query="${escHtml(a.target_query || '')}" data-task-title="${escHtml(a.title || '')}" data-task-cause="${escHtml(a.cause || '')}" style="height:28px;padding:0 8px;font-size:11.5px;margin-right:4px;" title="Quét &amp; Gợi ý xử lý theo nguyên nhân gốc của task">Quét &amp; Gợi ý</button>` : ''}
 						<button type="button" class="swa-btn swa-btn--secondary swa-edit-action-btn" data-id="${a.id}" style="height:28px;padding:0 8px;font-size:11.5px;">Sửa</button>
 						<button type="button" class="swa-btn swa-btn--secondary swa-delete-action-btn" data-id="${a.id}" style="height:28px;padding:0 8px;font-size:11.5px;color:#dc2626;">Xóa</button>
 					</td>
@@ -905,41 +1059,7 @@
 		` : '';
 
 		// Q4: Events (CTA, WhatsApp, Phone, Form, Booking)
-		const eventCatalog = {
-			whatsapp_click: { label: 'Bấm nút WhatsApp', cat: 'WhatsApp', isCta: true },
-			phone_call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
-			phone_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
-			call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
-			booking_submit: { label: 'Gửi đơn Đặt tour', cat: 'Đặt tour', isCta: true },
-			begin_checkout: { label: 'Bắt đầu đặt tour (Checkout)', cat: 'Đặt tour', isCta: true },
-			purchase: { label: 'Hoàn tất đặt tour', cat: 'Đặt tour', isCta: true },
-			contact_form_submit: { label: 'Gửi Form liên hệ', cat: 'Form', isCta: true },
-			form_submit: { label: 'Gửi Form trên web', cat: 'Form', isCta: true },
-			generate_lead: { label: 'Tạo Lead (Chuyển đổi)', cat: 'Form', isCta: true },
-			cta_click: { label: 'Bấm nút CTA', cat: 'CTA', isCta: true },
-			click: { label: 'Click link ra ngoài (GA4 tự đo)', cat: 'CTA', isCta: true },
-			form_start: { label: 'Bắt đầu điền Form (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
-			page_view: { label: 'Xem trang (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
-			session_start: { label: 'Bắt đầu phiên (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
-			first_visit: { label: 'Lần đầu truy cập (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
-			user_engagement: { label: 'Tương tác phiên (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
-			scroll: { label: 'Cuộn trang 90% (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false }
-		};
-
-		const catTotals = { 'WhatsApp': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt tour': 0 };
-		const ctaRegex = /(whatsapp|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)/i;
-
-		const mappedEvents = events.map((ev) => {
-			const meta = eventCatalog[ev.event_name] || {
-				label: ev.event_name,
-				cat: (ctaRegex.test(ev.event_name) || ev.key_events > 0) ? 'CTA' : 'Khác',
-				isCta: ctaRegex.test(ev.event_name) || ev.key_events > 0
-			};
-			if (catTotals[meta.cat] !== undefined) {
-				catTotals[meta.cat] += Number(ev.event_count || 0);
-			}
-			return { ...ev, meta };
-		});
+		const { catTotals, mappedEvents } = classifyGa4Events(events);
 
 		// Sort CTA / Key Actions to the top so user sees them first.
 		mappedEvents.sort((a, b) => (b.meta.isCta ? 1 : 0) - (a.meta.isCta ? 1 : 0));
@@ -1529,8 +1649,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.removeClass('is-loading').prop('disabled', false);
 		});
@@ -1642,8 +1765,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Quét On-page Audit');
 		});
@@ -1665,8 +1791,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Quét Technical SEO');
 		});
@@ -1762,8 +1891,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Kiểm tra AI Visibility');
 		});
@@ -1958,8 +2090,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Kiểm tra Crawlability & Technical');
 		});
@@ -2001,8 +2136,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).text('Phân tích & Lưu Bot Logs');
 		});
@@ -2101,8 +2239,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Tổng hợp & Đồng bộ Tab 04 Action Plan');
 		});
@@ -2588,8 +2729,11 @@
 			} else {
 				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
-		}).fail(() => {
-			showNotice(swaAdmin.i18n.errorGeneric, 'error');
+		}).fail((jqXHR, textStatus, errorThrown) => {
+			const serverMsg = jqXHR.responseJSON?.data?.message;
+			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+			showNotice(detail, 'error');
 		}).always(() => {
 			$btn.prop('disabled', false).find('span').text('Tạo chiến lược AI (Gemini)');
 		});
@@ -2630,12 +2774,16 @@
 	// Top 10 Push Scanner (Headings H1-H3, Deep Section & 3-5 Internal Links)
 	let currentTop10Url = '';
 	let currentTop10Query = '';
+	let currentTop10TaskTitle = '';
+	let currentTop10TaskCause = '';
 
-	const runTop10PushAnalyze = (url, query = '', refresh = false) => {
+	const runTop10PushAnalyze = (url, query = '', refresh = false, taskTitle = '', taskCause = '') => {
 		currentTop10Url = url;
 		currentTop10Query = query || '';
-		$('#swa-top10-opt-title').text(`Quét & Gợi ý Đẩy Top 10: ${query || url}`);
-		$('#swa-top10-opt-body').html('<p>Đang quét Heading H1–H3 của trang mục tiêu, kiểm tra 3–5 bài viết liên quan cho Internal Link &amp; tạo section chuyên sâu...</p>');
+		currentTop10TaskTitle = taskTitle || '';
+		currentTop10TaskCause = taskCause || '';
+		$('#swa-top10-opt-title').text(`Quét & Gợi ý: ${taskTitle || query || url}`);
+		$('#swa-top10-opt-body').html('<p>Đang quét trang mục tiêu, đối chiếu Nguyên nhân gốc &amp; tổng hợp gợi ý xử lý từ Gemini AI...</p>');
 		$('#swa-top10-opt-modal').fadeIn(150);
 
 		$.post(swaAdmin.ajaxUrl, {
@@ -2644,6 +2792,8 @@
 			site_id: $('#swa-site-filter').val() || 0,
 			url,
 			query: currentTop10Query,
+			task_title: currentTop10TaskTitle,
+			task_cause: currentTop10TaskCause,
 			refresh: refresh ? 1 : 0
 		}).done((res) => {
 			if (!res.success) {
@@ -2651,9 +2801,12 @@
 				return;
 			}
 			const d = res.data?.data || {};
+			const issueType = d.issue_type || 'content';
+			const showIl = d.show_internal_links !== false && issueType !== 'cro' && issueType !== 'ctr' && issueType !== 'technical';
 			const yn = (ok) => ok ? '<span class="swa-pill swa-status-ok">Có</span>' : '<span class="swa-pill swa-status-bad">Chưa có</span>';
 			const km = d.keyword_mapping || null;
-			const kmHtml = km ? `
+			const showKm = km && (!km.aligned || issueType === 'content' || issueType === 'cannibalization');
+			const kmHtml = showKm ? `
 				<div style="margin-bottom:12px;padding:10px 12px;border-radius:8px;font-size:12px;border:1px solid ${km.aligned ? '#10b981' : '#dc2626'};background:${km.aligned ? '#ecfdf5' : '#fef2f2'};">
 					<div style="font-weight:700;color:${km.aligned ? '#065f46' : '#991b1b'};margin-bottom:4px;">
 						${km.aligned ? 'Keyword Mapping (WP-Admin): KHỚP FOCUS KEYWORD' : 'CẢNH BÁO LỆCH FOCUS KEYWORD (WP-ADMIN)'}
@@ -2664,14 +2817,53 @@
 				</div>
 			` : '';
 
-			const headingsHtml = `
-				<div style="padding:10px 12px;border:1px solid var(--swa-color-border);border-radius:8px;background:var(--swa-color-bg);font-size:12px;">
+			let summaryInnerHtml = '';
+			if (issueType === 'cro') {
+				summaryInnerHtml = `
+					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a> · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong></div>
+					${d.cro_audit ? `
+						<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--swa-color-border);display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+							<strong>SXO &amp; Chuyển đổi:</strong>
+							<span>CTA Above-fold: ${yn(d.cro_audit.has_above_fold_cta)}</span>
+							<span>Chat/WhatsApp: ${yn(d.cro_audit.has_whatsapp_or_chat)}</span>
+							<span>Form đặt: ${yn(d.cro_audit.has_booking_form)}</span>
+							<span>Giá minh bạch: ${yn(d.cro_audit.has_pricing_info)}</span>
+							<span>Trust/Review: ${yn(d.cro_audit.has_trust_signals)}</span>
+							<span>FAQPage Schema: ${yn(d.has_faq_schema)}</span>
+							<span>Commercial Schema: ${yn(d.has_commercial_schema)}</span>
+						</div>
+					` : ''}
+				`;
+			} else if (issueType === 'ctr') {
+				const tLen = Number(d.title_len || (d.title || '').length);
+				const mLen = Number(d.meta_len || (d.meta_desc || '').length);
+				summaryInnerHtml = `
+					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a></div>
+					<div style="margin-top:6px;"><strong>SEO Title (${tLen} ký tự):</strong> ${d.title ? escHtml(d.title) : '<em>Trống</em>'}</div>
+					<div style="margin-top:4px;"><strong>Meta Description (${mLen} ký tự):</strong> ${d.meta_desc ? escHtml(d.meta_desc) : '<em>Trống</em>'} ${d.meta_echoes_title ? '<span class="swa-pill swa-status-bad">Lặp lại Title</span>' : ''}</div>
+					<div style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap;">
+						<span>FAQPage Schema: ${yn(d.has_faq_schema)}</span>
+						<span>Commercial Schema: ${yn(d.has_commercial_schema)}</span>
+					</div>
+				`;
+			} else if (issueType === 'technical') {
+				summaryInnerHtml = `
+					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a> · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong></div>
+					<div style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap;">
+						<span>FAQPage Schema: ${yn(d.has_faq_schema)}</span>
+						<span>H1: <strong>${(d.h1 || []).length}</strong></span>
+						<span>H2: <strong>${(d.h2 || []).length}</strong></span>
+					</div>
+				`;
+			} else {
+				summaryInnerHtml = `
 					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a></div>
 					<div style="margin-top:4px;"><strong>Từ khóa mục tiêu:</strong> <code>${escHtml(d.query || '—')}</code> · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong> · Số lần lặp từ khóa: <strong>${d.kw_count || 0}</strong></div>
 					<div style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap;">
 						<span>Title: ${yn(d.kw_in_title)}</span>
 						<span>H1: ${yn(d.kw_in_h1)}</span>
 						<span>H2: ${yn(d.kw_in_h2)}</span>
+						<span>FAQPage Schema: ${yn(d.has_faq_schema)}</span>
 					</div>
 					<div style="margin-top:8px;"><strong>H1 hiện tại (${(d.h1 || []).length}):</strong> ${(d.h1 || []).length ? escHtml(d.h1.join(' | ')) : '<em>Trống</em>'}</div>
 					<div style="margin-top:4px;"><strong>H2 hiện tại (${(d.h2 || []).length}):</strong> ${(d.h2 || []).length ? escHtml(d.h2.slice(0, 8).join(' · ')) : '<em>Trống</em>'}</div>
@@ -2686,8 +2878,42 @@
 							<span>Trust/Review: ${yn(d.cro_audit.has_trust_signals)}</span>
 						</div>
 					` : ''}
+				`;
+			}
+
+			const headingsHtml = `
+				<div style="padding:10px 12px;border:1px solid var(--swa-color-border);border-radius:8px;background:var(--swa-color-bg);font-size:12px;">
+					${summaryInnerHtml}
 				</div>
 			`;
+
+			const dp = d.deterministic_plan || null;
+			const dpActions = (dp?.actions || []).map((act) => `<li>${escHtml(act)}</li>`).join('');
+			const detPlanHtml = (dp && (dp.diagnosis || dpActions || dp.cta_html_snippet || dp.faq_schema_snippet)) ? `
+				<div style="margin-top:12px;padding:12px;border:1px solid #10b981;border-radius:8px;background:#ecfdf5;font-size:12px;">
+					<div style="font-weight:700;color:#065f46;margin-bottom:6px;">Hướng dẫn xử lý đồng bộ theo Nguyên nhân gốc</div>
+					${dp.diagnosis ? `<p style="margin:0 0 6px;color:#064e3b;">${escHtml(dp.diagnosis)}</p>` : ''}
+					${dpActions ? `<ul style="margin:0 0 8px 18px;color:#064e3b;">${dpActions}</ul>` : ''}
+					${dp.cta_html_snippet ? `
+						<div style="margin-top:8px;">
+							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+								<strong>Khối CTA Above-the-fold mẫu (HTML dán đầu bài):</strong>
+								<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-cta-html" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
+							</div>
+							<textarea id="swa-top10-cta-html" rows="5" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:11px;padding:8px;background:#fff;border:1px solid #a7f3d0;border-radius:6px;">${escHtml(dp.cta_html_snippet)}</textarea>
+						</div>
+					` : ''}
+					${dp.faq_schema_snippet ? `
+						<div style="margin-top:8px;">
+							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+								<strong>FAQPage Schema JSON-LD mẫu (dán vào Header/Footer hoặc Rank Math):</strong>
+								<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-faq-json" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
+							</div>
+							<textarea id="swa-top10-faq-json" rows="6" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:11px;padding:8px;background:#fff;border:1px solid #a7f3d0;border-radius:6px;">${escHtml(dp.faq_schema_snippet)}</textarea>
+						</div>
+					` : ''}
+				</div>
+			` : '';
 
 			const ilRows = (d.internal_links || []).map((il) => `
 				<tr>
@@ -2701,7 +2927,7 @@
 				</tr>
 			`).join('');
 
-			const ilHtml = `
+			const ilHtml = showIl ? `
 				<div style="margin-top:12px;">
 					<strong style="font-size:12.5px;">3–5 Bài viết liên quan trên Domain để đặt Internal Link:</strong>
 					<table class="swa-lp-table" style="margin-top:6px;">
@@ -2709,7 +2935,7 @@
 						<tbody>${ilRows || '<tr><td colspan="4">Chưa tìm thấy URL liên quan khác trong danh sách theo dõi.</td></tr>'}</tbody>
 					</table>
 				</div>
-			`;
+			` : '';
 
 			const ai = d.ai || null;
 			const repRows = (ai?.heading_replacements || []).map((hr) => `
@@ -2722,28 +2948,39 @@
 			`).join('');
 			const legacyHeadings = (ai?.suggested_headings || []).map((h) => `<li><strong>${escHtml(h.tag || 'H2')}:</strong> ${escHtml(h.text || '')}</li>`).join('');
 
+			const tailoredActions = (ai?.tailored_actions || []).map((act) => `<li>${escHtml(act)}</li>`).join('');
+			const rootCauseAiHtml = (ai?.issue_focus_diagnosis || tailoredActions) ? `
+				<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:#fff;border-left:4px solid #2563eb;font-size:12px;">
+					<div style="font-weight:700;color:#1e40af;margin-bottom:4px;">Gợi ý nâng cao từ Gemini AI</div>
+					${ai.issue_focus_diagnosis ? `<p style="margin:0 0 6px;">${escHtml(ai.issue_focus_diagnosis)}</p>` : ''}
+					${tailoredActions ? `<ul style="margin:0 0 0 18px;">${tailoredActions}</ul>` : ''}
+				</div>
+			` : '';
+
 			const aiHtml = ai ? `
 				<div style="margin-top:14px;padding:12px;border:1px solid #2563eb;border-radius:8px;background:#eff6ff;">
-					<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1e40af;">Hướng dẫn sửa Heading &amp; Chèn Section chuyên sâu (Gemini AI)</div>
-					<p style="font-size:12px;margin:0 0 8px;">${escHtml(ai.heading_diagnosis || '')}</p>
-					${repRows ? `
+					${rootCauseAiHtml}
+					${(issueType === 'content' || issueType === 'cannibalization') && ai.heading_diagnosis ? `<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1e40af;">Hướng dẫn sửa Heading &amp; Nội dung</div><p style="font-size:12px;margin:0 0 8px;">${escHtml(ai.heading_diagnosis)}</p>` : ''}
+					${(issueType === 'content' || issueType === 'cannibalization') && repRows ? `
 						<table class="swa-lp-table" style="margin-bottom:10px;background:#fff;">
 							<thead><tr><th>Thao tác</th><th>Chỗ cần sửa / Vị trí hiện tại</th><th>Đổi thành / Thêm mới</th><th>Lý do</th></tr></thead>
 							<tbody>${repRows}</tbody>
 						</table>
-					` : (legacyHeadings ? `<ul style="margin:0 0 10px 18px;font-size:12px;">${legacyHeadings}</ul>` : '')}
-					${ai.insert_location ? `<div style="margin-bottom:8px;padding:7px 10px;background:#fff;border-left:3px solid #2563eb;font-size:12px;"><strong>Vị trí dán Section mới:</strong> ${escHtml(ai.insert_location)}</div>` : ''}
-					<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-						<strong style="font-size:12px;">Section chuyên sâu (HTML dán thẳng vào bài viết):</strong>
-						<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-sec-html" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
-					</div>
-					<textarea id="swa-top10-sec-html" rows="7" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:11.5px;padding:8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;">${escHtml(ai.deep_section_html || '')}</textarea>
+					` : ((issueType === 'content' || issueType === 'cannibalization') && legacyHeadings ? `<ul style="margin:0 0 10px 18px;font-size:12px;">${legacyHeadings}</ul>` : '')}
+					${(issueType === 'content' || issueType === 'cannibalization') && ai.insert_location ? `<div style="margin-bottom:8px;padding:7px 10px;background:#fff;border-left:3px solid #2563eb;font-size:12px;"><strong>Vị trí dán Section mới:</strong> ${escHtml(ai.insert_location)}</div>` : ''}
+					${(issueType === 'content' || issueType === 'cannibalization') && ai.deep_section_html ? `
+						<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+							<strong style="font-size:12px;">Section chuyên sâu (HTML dán thẳng vào bài viết):</strong>
+							<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-sec-html" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
+						</div>
+						<textarea id="swa-top10-sec-html" rows="7" readonly style="width:100%;font-family:var(--swa-font-mono);font-size:11.5px;padding:8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;">${escHtml(ai.deep_section_html)}</textarea>
+					` : ''}
 					${(ai.cro_tips || []).length ? `<div style="margin-top:8px;padding:7px 10px;background:#ecfdf5;border-left:3px solid #10b981;font-size:12px;"><strong>Gợi ý tăng chuyển đổi (CRO/SXO):</strong><ul style="margin:4px 0 0 18px;">${ai.cro_tips.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul></div>` : ''}
-					${(ai.internal_link_tips || []).length ? `<div style="margin-top:8px;font-size:12px;"><strong>Lưu ý đặt Internal Link:</strong><ul style="margin:4px 0 0 18px;">${ai.internal_link_tips.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul></div>` : ''}
+					${showIl && (ai.internal_link_tips || []).length ? `<div style="margin-top:8px;font-size:12px;"><strong>Lưu ý đặt Internal Link:</strong><ul style="margin:4px 0 0 18px;">${ai.internal_link_tips.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul></div>` : ''}
 				</div>
-			` : `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>Nhập Google Gemini API Key trong Settings để AI viết sẵn dàn ý H2/H3 &amp; đoạn Section chuyên sâu.</em></div>`;
+			` : `<div style="margin-top:10px;font-size:11.5px;color:var(--swa-color-muted);"><em>Mẹo: Nhập Google Gemini API Key trong Settings nếu muốn AI viết sẵn nội dung chi tiết theo ngữ cảnh bài viết.</em></div>`;
 
-			$('#swa-top10-opt-body').html(kmHtml + headingsHtml + aiHtml + ilHtml);
+			$('#swa-top10-opt-body').html(kmHtml + headingsHtml + detPlanHtml + aiHtml + ilHtml);
 		}).fail(() => {
 			$('#swa-top10-opt-body').html(`<p class="swa-delta-down">${swaAdmin.i18n.errorGeneric}</p>`);
 		});
@@ -2752,11 +2989,13 @@
 	$(document).on('click', '.swa-top10-scan-btn', function () {
 		const url = $(this).data('url');
 		const query = $(this).data('query') || '';
-		if (url) runTop10PushAnalyze(url, query, false);
+		const taskTitle = $(this).data('task-title') || '';
+		const taskCause = $(this).data('task-cause') || '';
+		if (url) runTop10PushAnalyze(url, query, false, taskTitle, taskCause);
 	});
 
 	$('#swa-top10-opt-regen').on('click', function () {
-		if (currentTop10Url) runTop10PushAnalyze(currentTop10Url, currentTop10Query, true);
+		if (currentTop10Url) runTop10PushAnalyze(currentTop10Url, currentTop10Query, true, currentTop10TaskTitle, currentTop10TaskCause);
 	});
 
 	$('#swa-export-tech-md-btn').on('click', function () {
@@ -2841,6 +3080,7 @@
 
 	let cachedDashboardData = null;
 	let cachedConversionBreakdown = [];
+	let cachedCtaPageEvents = [];
 	let cachedTopConverting = [];
 
 	$(document).on('click', '#swa-conv-kpi-card', function () {

@@ -147,9 +147,10 @@ class SWA_Sync
 			}
 		}
 
-		// 2. Fetch GA4 Site-wide Organic daily (link_id = 0) & URL-level Organic daily.
+		// 2. Fetch GA4 Site-wide Organic daily (link_id = 0) & URL-level Organic daily (including today).
 		if ('' !== $ga4_property) {
-			$ga4_site_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('date'), 1000);
+			$ga4_end_date = 'today';
+			$ga4_site_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $ga4_end_date, array('date'), 1000);
 			if (is_wp_error($ga4_site_rows)) {
 				$errors[] = $ga4_site_rows->get_error_message();
 			} else {
@@ -170,7 +171,7 @@ class SWA_Sync
 			}
 
 			if (!empty($path_map)) {
-				$ga4_page_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('pagePath', 'date'), 25000);
+				$ga4_page_rows = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $ga4_end_date, array('pagePath', 'date'), 25000);
 				if (is_wp_error($ga4_page_rows)) {
 					$errors[] = $ga4_page_rows->get_error_message();
 				} else {
@@ -207,9 +208,15 @@ class SWA_Sync
 			$errors[] = $q_err->get_error_message();
 		}
 
-		// 4. Sync GA4 Device & Event Behavior breakdown for $period_days.
+		// 4. Sync GA4 Device & Event Behavior breakdown for $period_days and Today (1 day).
 		if ('' !== $ga4_property) {
-			self::sync_ga4_behavior($site_id, $token, $ga4_property, $period_days);
+			$b_warns = self::sync_ga4_behavior($site_id, $token, $ga4_property, $period_days);
+			if (!empty($b_warns)) {
+				$errors = array_merge($errors, $b_warns);
+			}
+			if (1 !== $period_days) {
+				self::sync_ga4_behavior($site_id, $token, $ga4_property, 1);
+			}
 		}
 
 		// 4b. Auto-sync Focus Keywords from WP-Admin (Rank Math / Yoast) before generating Action Plan.
@@ -749,8 +756,9 @@ class SWA_Sync
 		$created = 0;
 		$crawl_cache = array();
 		$gemini_calls = 0;
+		$action_budget_start = microtime(true);
 		$touched_ids = array();
-		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls): bool {
+		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls, $action_budget_start): bool {
 			$norm_u = !empty($task['target_url']) ? self::normalize_path($task['target_url']) : '';
 			$key = md5(strtolower($task['priority'] . '|' . $norm_u . '|' . trim((string) ($task['target_query'] ?? ''))));
 			$is_cro_tk = false !== mb_strpos((string) ($task['title'] ?? ''), '[CRO/SXO]');
@@ -759,19 +767,22 @@ class SWA_Sync
 			$ex = $existing_map[$key] ?? (($match_by_url && '' !== $ukey && isset($existing_url_map[$ukey])) ? $existing_url_map[$ukey] : null);
 
 			if ($ex) {
-				// Refresh concrete diagnosis/solution for untouched 'todo' tasks, stale 'in_progress' tasks missing verified root-cause fixes, or Keyword Mapping mismatches.
-				$force_kw_fix  = !empty($task['_force_kw_fix']);
-				$missing_rc_fix = ('in_progress' === $ex['status']) && (false === mb_strpos((string) ($ex['solution'] ?? ''), 'Bổ sung theo lỗi đã xác minh'));
+				// Refresh concrete diagnosis/solution for untouched 'todo' tasks, stale 'in_progress' tasks not yet crawl-verified, or Keyword Mapping mismatches.
+				$force_kw_fix   = !empty($task['_force_kw_fix']);
+				$ex_cause_str   = (string) ($ex['cause'] ?? '');
+				$ex_sol_str     = (string) ($ex['solution'] ?? '');
+				$out_of_sync    = (false !== mb_strpos($ex_cause_str, '[Đã xác minh]') && '' === trim($ex_sol_str))
+					|| (false !== mb_strpos($ex_cause_str, 'FAQPage Schema') && false === mb_strpos($ex_sol_str, 'FAQPage'));
+				$missing_rc_fix = ('in_progress' === $ex['status']) && ((0 !== strpos($ex_cause_str, 'Finding:')) || $out_of_sync);
 				unset($task['_force_kw_fix']);
 				if (('todo' === $ex['status'] || (($force_kw_fix || $missing_rc_fix) && !in_array($ex['status'], array('done', 'closed'), true))) && !empty($ex['id'])) {
 					if (!empty($task['target_url'])) {
+						if ((microtime(true) - $action_budget_start) >= 22.0) {
+							$gemini_calls = 99;
+						}
 						$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
 						$task['cause'] = $rc_res['cause'];
-						$base_sol = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
-						$np_sol = self::normalize_path((string) $task['target_url']);
-						$first_q_sol = trim(explode(',', (string) ($task['target_query'] ?? ''))[0] ?? '');
-						$km_sol = '' !== $first_q_sol ? self::evaluate_keyword_mapping($first_q_sol, (string) $task['target_url'], $links_by_path) : null;
-						$task['solution'] = self::append_verified_crawl_fixes_to_solution($base_sol, $crawl_cache[$np_sol] ?? array(), $task, $links_by_path, $km_sol);
+						$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
 					}
 					$task['id'] = (int) $ex['id'];
 					$task['site_id'] = (int) ($ex['site_id'] ?? $site_id);
@@ -785,13 +796,12 @@ class SWA_Sync
 			unset($task['_force_kw_fix']);
 
 			if (!empty($task['target_url'])) {
+				if ((microtime(true) - $action_budget_start) >= 22.0) {
+					$gemini_calls = 99;
+				}
 				$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
 				$task['cause'] = $rc_res['cause'];
-				$base_sol = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
-				$np_sol = self::normalize_path((string) $task['target_url']);
-				$first_q_sol = trim(explode(',', (string) ($task['target_query'] ?? ''))[0] ?? '');
-				$km_sol = '' !== $first_q_sol ? self::evaluate_keyword_mapping($first_q_sol, (string) $task['target_url'], $links_by_path) : null;
-				$task['solution'] = self::append_verified_crawl_fixes_to_solution($base_sol, $crawl_cache[$np_sol] ?? array(), $task, $links_by_path, $km_sol);
+				$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
 			}
 
 			$existing_map[$key] = array('status' => 'done', 'id' => 0, 'site_id' => $site_id, 'baseline_json' => '');
@@ -1366,20 +1376,24 @@ class SWA_Sync
 			if (false !== mb_strpos($ex_title, '[Internal Link]')) {
 				continue;
 			}
-			$needs_sync = ('todo' === $ex_st)
-				|| (false === mb_strpos((string) ($ex_row['solution'] ?? ''), 'Bổ sung theo lỗi đã xác minh'))
-				|| (false !== mb_strpos((string) ($ex_row['cause'] ?? ''), 'bấm Sync Now'));
+			$ex_cause_str = (string) ($ex_row['cause'] ?? '');
+			$ex_sol_str   = (string) ($ex_row['solution'] ?? '');
+			$out_of_sync  = (false !== mb_strpos($ex_cause_str, '[Đã xác minh]') && '' === trim($ex_sol_str))
+				|| (false !== mb_strpos($ex_cause_str, 'FAQPage Schema') && false === mb_strpos($ex_sol_str, 'FAQPage'));
+			$needs_sync   = ('todo' === $ex_st)
+				|| (0 !== strpos($ex_cause_str, 'Finding:'))
+				|| (false !== mb_strpos($ex_cause_str, 'bấm Sync Now'))
+				|| $out_of_sync;
 			if (!$needs_sync) {
 				continue;
 			}
 
+			if ((microtime(true) - $action_budget_start) >= 18.0) {
+				break;
+			}
 			$rc_res = self::verify_root_cause_with_crawl($site_id, $ex_row, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
 			$ex_row['cause'] = $rc_res['cause'];
-			$base_sol = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($ex_row['solution'] ?? '');
-			$np_sol = self::normalize_path($ex_url);
-			$first_q_sol = trim(explode(',', (string) ($ex_row['target_query'] ?? ''))[0] ?? '');
-			$km_sol = '' !== $first_q_sol ? self::evaluate_keyword_mapping($first_q_sol, $ex_url, $links_by_path) : null;
-			$ex_row['solution'] = self::append_verified_crawl_fixes_to_solution($base_sol, $crawl_cache[$np_sol] ?? array(), $ex_row, $links_by_path, $km_sol);
+			$ex_row['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($ex_row['solution'] ?? '');
 			SWA_DB::save_action($ex_row);
 			$touched_ids[$ex_id] = true;
 			++$backfill_count;
@@ -1397,24 +1411,62 @@ class SWA_Sync
 	/**
 	 * Sync GA4 Device & Event Behavior breakdown for a site and period_days.
 	 */
-	public static function sync_ga4_behavior(int $site_id, string $token, string $ga4_property, int $period_days = 28): void
+	public static function sync_ga4_behavior(int $site_id, string $token, string $ga4_property, int $period_days = 28): array
 	{
-		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
-		$start_date = gmdate('Y-m-d', strtotime('-' . $period_days . ' days'));
+		$end_date = 'today';
+		$start_date = 1 === $period_days ? 'today' : gmdate('Y-m-d', strtotime('-' . $period_days . ' days'));
+		$warns = array();
 
 		$devices = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('deviceCategory'), 20);
-		$events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $start_date, $end_date, 100);
+		if (is_wp_error($devices)) {
+			$warns[] = 'GA4 Devices: ' . $devices->get_error_message();
+		}
+		$events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $start_date, $end_date, 100, true);
+		if (is_wp_error($events)) {
+			$warns[] = 'GA4 SEO Events: ' . $events->get_error_message();
+		}
+		$all_events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $start_date, $end_date, 100, false);
+		if (is_wp_error($all_events)) {
+			$warns[] = 'GA4 All Events: ' . $all_events->get_error_message();
+		}
+		$rt_events = SWA_GA4_Client::run_realtime_events_report($token, $ga4_property, 100);
 		$page_events = SWA_GA4_Client::run_page_key_events_report($token, $ga4_property, $start_date, $end_date, 100);
+		$cta_page_events = SWA_GA4_Client::run_page_cta_events_report($token, $ga4_property, $start_date, $end_date, 150);
 		$ai_referral = SWA_GA4_Client::run_ai_referral_report($token, $ga4_property, $start_date, $end_date);
+
+		// Merge GA4 Realtime events into all_events so just-fired GTM events appear immediately before GA4 intraday processing finishes.
+		$merged_all = array();
+		foreach ((is_wp_error($all_events) ? array() : $all_events) as $ev) {
+			$en = (string) ($ev['event_name'] ?? '');
+			if ('' !== $en) {
+				$merged_all[$en] = $ev;
+			}
+		}
+		if (!is_wp_error($rt_events) && is_array($rt_events)) {
+			foreach ($rt_events as $rev) {
+				$ren = (string) ($rev['event_name'] ?? '');
+				if ('' === $ren) {
+					continue;
+				}
+				if (!isset($merged_all[$ren])) {
+					$merged_all[$ren] = $rev;
+				} elseif ((int) ($rev['event_count'] ?? 0) > (int) ($merged_all[$ren]['event_count'] ?? 0)) {
+					$merged_all[$ren]['event_count'] = (int) $rev['event_count'];
+				}
+			}
+		}
 
 		$payload = array(
 			'devices' => is_wp_error($devices) ? array() : $devices,
 			'events' => is_wp_error($events) ? array() : $events,
+			'all_events' => array_values($merged_all),
 			'page_events' => is_wp_error($page_events) ? array() : $page_events,
+			'cta_page_events' => is_wp_error($cta_page_events) ? array() : $cta_page_events,
 		);
 
 		update_post_meta($site_id, '_swa_ga4_behavior_' . $period_days, wp_json_encode($payload));
 		update_post_meta($site_id, '_swa_ga4_ai_referral_' . $period_days, wp_json_encode(is_wp_error($ai_referral) ? array() : $ai_referral));
+		return $warns;
 	}
 
 	/**
@@ -2214,7 +2266,7 @@ class SWA_Sync
 
 		if ( '' !== $url ) {
 			// Bust cached root-cause transient so live HTML/CRO/Keyword-Mapping scan runs fresh.
-			$cache_key = 'swa_rc4_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
+			$cache_key = 'swa_rc5_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
 			delete_transient( $cache_key );
 
 			$crawl_cache  = array();
@@ -2229,14 +2281,8 @@ class SWA_Sync
 				$gemini_calls
 			);
 
-			$crawl      = $crawl_cache[ $norm_p ] ?? array();
-			$first_q    = trim( explode( ',', $target_q )[0] ?? '' );
-			$km         = '' !== $first_q ? self::evaluate_keyword_mapping( $first_q, $url, $links_by_path ) : null;
-			$base_sol   = '' !== trim( (string) ( $rc['solution'] ?? '' ) ) ? trim( (string) $rc['solution'] ) : $new_solution;
-			$new_cause  = '' !== trim( (string) ( $rc['cause'] ?? '' ) ) ? trim( (string) $rc['cause'] ) : $new_cause;
-			$new_solution = ! empty( $crawl )
-				? self::append_verified_crawl_fixes_to_solution( $base_sol, $crawl, $task, $links_by_path, $km )
-				: $base_sol;
+			$new_cause    = '' !== trim( (string) ( $rc['cause'] ?? '' ) ) ? trim( (string) ( $rc['cause'] ?? '' ) ) : $new_cause;
+			$new_solution = '' !== trim( (string) ( $rc['solution'] ?? '' ) ) ? trim( (string) ( $rc['solution'] ?? '' ) ) : $new_solution;
 		} elseif ( false === mb_strpos( $new_cause, '[Mở lại sau kiểm tra đo lường chưa đạt]' ) ) {
 			$new_cause = trim( "[Mở lại sau kiểm tra đo lường chưa đạt]\n" . $new_cause );
 		}
@@ -2300,15 +2346,15 @@ class SWA_Sync
 		$key_ev   = (int) ( $lp['curr_key_events'] ?? 0 );
 		$km       = '' !== $first_q ? self::evaluate_keyword_mapping( $first_q, $url, $links_by_path ) : null;
 
-		$cache_key = 'swa_rc4_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
+		$cache_key = 'swa_rc5_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
 		$cached_rc = get_transient( $cache_key );
 		if ( is_array( $cached_rc ) && isset( $cached_rc['cause'], $cached_rc['solution'] ) ) {
 			return $cached_rc;
 		}
 
-		// 3. Call Gemini AI (capped at 8 live calls per Sync Now) to synthesize 4-part verified Root Cause + aligned Solution.
+		// 3. Call Gemini AI (capped at 3 live calls per Sync Now with 8s timeout to prevent 504 gateway timeouts).
 		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
-		if ( '' !== $gemini_key && $gemini_calls < 8 ) {
+		if ( '' !== $gemini_key && $gemini_calls < 3 ) {
 			++$gemini_calls;
 			$prompt = "You are a strict, evidence-based Technical, Content & SXO/Conversion SEO Auditor.\n"
 				. "TASK: Analyze the issue below and return a 4-part diagnosis + concrete aligned fix steps in VIETNAMESE.\n"
@@ -2316,7 +2362,7 @@ class SWA_Sync
 				. "- NEVER present an unverified SEO hypothesis as a verified root cause.\n"
 				. "- Only label `root_cause` with `[Đã xác minh]` if the provided GSC, GA4, WordPress Focus Keyword, or HTML/SXO Crawl data DIRECTLY proves it (e.g., HTTP 404/5xx, noindex, canonical_ok=false, html_over_2mb=true, title_len=0 or <30 or >62, meta_len=0 or >155, meta_echoes_title=true, h1_count=0 or >1, kw_in_title=false, kw_in_h1=false, is_outdated_year=true, missing_faq=true, is_thin_content=true, imgs_missing_alt>=2, Keyword Mapping mismatch, or verified SXO/CRO gaps: has_above_fold_cta=false, has_booking_form=false & has_whatsapp_or_chat=false, has_pricing_info=false, has_trust_signals=false, has_commercial_schema=false on BOFU).\n"
 				. "- If the crawled technical, on-page & CRO signals look normal or data is insufficient (e.g., SERP competitor strength or backlinks not crawled), you MUST label `root_cause` as `Chưa xác định nguyên nhân (Giả thuyết: ...)` and state what to check next.\n"
-				. "- Every `[Đã xác minh]` point in `root_cause` MUST have a matching, concrete fix step in `solution_steps` (e.g., Title 50-60 chars with Focus KW in first half, Meta 120-155 chars without repeating Title, Rank Math FAQ block with Title Wrapper p, self-referencing canonical, Above-the-fold CTA/WhatsApp/Pricing/Trust bar, etc.).\n\n"
+				. "- Every `[Đã xác minh]` point in `root_cause` MUST have a matching, concrete fix step in `solution_steps`. STRICTLY DO NOT add generic unrelated advice (like FAQ, WhatsApp, Trust bar, or Alt text) unless it directly fixes the Issue Title and `[Đã xác minh]` `root_cause`.\n\n"
 				. 'Issue Title: ' . ( $task['title'] ?? '' ) . "\n"
 				. "URL: {$url}\n"
 				. 'Focus Keyword (WP-Admin): ' . ( '' !== $focus_kw ? $focus_kw : 'Chưa có trong WP-Admin' ) . "\n"
@@ -2338,7 +2384,7 @@ class SWA_Sync
 			$api_resp = wp_remote_post(
 				$endpoint,
 				array(
-					'timeout' => 15,
+					'timeout' => 8,
 					'headers' => array( 'Content-Type' => 'application/json' ),
 					'body'    => wp_json_encode(
 						array(
@@ -2378,9 +2424,29 @@ class SWA_Sync
 		}
 
 		// 4. Deterministic 4-part fallback using verified crawl + GSC/GA4/WP-Admin evidence.
+		// Keep verified_causes and verified_fixes in strict 1-to-1 lockstep and scoped to the task type.
+		$task_title_str = (string) ( $task['title'] ?? '' );
+		$is_cro_task    = ( false !== mb_strpos( $task_title_str, '[CRO/SXO]' ) )
+			|| ( false !== mb_strpos( $task_title_str, 'chuyển đổi' ) );
+		$is_ctr_task    = ( false !== mb_strpos( $task_title_str, 'CTR thấp' ) )
+			|| ( false !== mb_strpos( $task_title_str, 'Impressions cao' ) );
+		$is_cro_context = $is_cro_task || ( ! $is_ctr_task && $sessions >= 15 && 0 === $key_ev );
+
 		$verified_causes = array();
+		$verified_fixes  = array();
+		$add_verified    = static function ( string $cause_item, string $fix_item ) use ( &$verified_causes, &$verified_fixes ): void {
+			$verified_causes[] = $cause_item;
+			$verified_fixes[]  = $fix_item;
+		};
+
 		if ( $crawl['http_status'] >= 400 || 0 === $crawl['http_status'] ) {
-			$verified_causes[] = "HTTP Status lỗi ({$crawl['http_status']})";
+			$http_st = (int) $crawl['http_status'];
+			$fix_msg = ( 404 === $http_st || 410 === $http_st )
+				? "Khôi phục URL bị lỗi HTTP {$http_st} hoặc thiết lập Redirect 301 sang trang cùng chủ đề gần nhất (Rank Math Redirections)"
+				: ( $http_st >= 500
+					? "Kiểm tra server/PHP error log & cache để khắc phục lỗi HTTP {$http_st}, sau đó Request Indexing trong GSC"
+					: 'Kiểm tra kết nối SSL/Firewall/Timeout trên URL (crawl trả về HTTP 0)' );
+			$add_verified( "HTTP Status lỗi ({$http_st})", $fix_msg );
 		}
 		if ( ! empty( $crawl['noindex'] ) ) {
 			$src_parts = array();
@@ -2390,82 +2456,164 @@ class SWA_Sync
 			if ( ! empty( $crawl['x_robots'] ) && false !== strpos( $crawl['x_robots'], 'noindex' ) ) {
 				$src_parts[] = 'X-Robots-Tag="' . $crawl['x_robots'] . '"';
 			}
-			$verified_causes[] = 'Trang đang bị chặn index (' . ( ! empty( $src_parts ) ? implode( ', ', $src_parts ) : 'noindex' ) . ')';
+			$add_verified(
+				'Trang đang bị chặn index (' . ( ! empty( $src_parts ) ? implode( ', ', $src_parts ) : 'noindex' ) . ')',
+				'Gỡ bỏ thẻ NOINDEX (kiểm tra Rank Math / Yoast SEO -> Advanced hoặc X-Robots-Tag) để Googlebot index lại'
+			);
 		}
 		if ( $crawl['http_status'] > 0 && $crawl['http_status'] < 400 && false === $crawl['canonical_ok'] ) {
-			$canon_tgt         = trim( (string) ( $crawl['canonical_target'] ?? '' ) );
-			$verified_causes[] = '' !== $canon_tgt ? "Thẻ Canonical bị lệch sang {$canon_tgt}" : 'Thiếu thẻ Canonical';
+			$canon_tgt = trim( (string) ( $crawl['canonical_target'] ?? '' ) );
+			$add_verified(
+				'' !== $canon_tgt ? "Thẻ Canonical bị lệch sang {$canon_tgt}" : 'Thiếu thẻ Canonical',
+				'' !== $canon_tgt
+					? "Sửa thẻ Canonical đang trỏ lệch sang '{$canon_tgt}' về đúng URL gốc chuẩn (self-referencing canonical)"
+					: 'Bổ sung thẻ Canonical tự trỏ về URL gốc chuẩn (self-referencing canonical) trong Rank Math / Yoast'
+			);
 		}
 		if ( ! empty( $crawl['html_over_2mb'] ) ) {
-			$verified_causes[] = 'Dung lượng HTML vượt ngưỡng fetch 2MB của Googlebot';
+			$add_verified(
+				'Dung lượng HTML vượt ngưỡng fetch 2MB của Googlebot',
+				'Giảm dung lượng HTML xuống dưới 2MB (loại bỏ inline base64/CSS/JS dư thừa) để Googlebot đọc trọn vẹn nội dung & Schema'
+			);
 		}
-		if ( $km && ! $km['aligned'] ) {
-			$verified_causes[] = $km['reason'];
+		if ( ! $is_cro_task && $km && ! $km['aligned'] ) {
+			$km_fix = '' !== (string) ( $km['recommended_url'] ?? '' )
+				? "Không nhồi query '{$first_q}' vào trang này; đặt Internal Link anchor '{$first_q}' trỏ về {$km['recommended_url']}"
+				: "Cập nhật Focus Keyword WP-Admin khớp với intent '{$first_q}' hoặc tách bài chuyên biệt";
+			$add_verified( $km['reason'], $km_fix );
 		}
 		if ( $crawl['http_status'] > 0 && $crawl['http_status'] < 400 ) {
-			if ( 0 === $crawl['title_len'] || $crawl['title_len'] < 30 || $crawl['title_len'] > 62 ) {
-				$verified_causes[] = "Title chưa tối ưu ({$crawl['title_len']} ký tự, chuẩn 50–60)";
-			}
-			if ( 0 === $crawl['meta_len'] ) {
-				$verified_causes[] = 'Thiếu Meta Description';
-			} elseif ( $crawl['meta_len'] > 155 ) {
-				$verified_causes[] = "Meta Description quá dài ({$crawl['meta_len']} ký tự > 155)";
-			} elseif ( ! empty( $crawl['meta_echoes_title'] ) ) {
-				$verified_causes[] = 'Meta Description lặp lại nguyên văn SEO Title (Templated Metadata)';
-			}
-			if ( 0 === (int) ( $crawl['h1_count'] ?? 0 ) ) {
-				$verified_causes[] = 'Thiếu thẻ H1 chính trên trang';
-			} elseif ( (int) ( $crawl['h1_count'] ?? 0 ) > 1 ) {
-				$verified_causes[] = "Có nhiều thẻ H1 ({$crawl['h1_count']} thẻ, chuẩn là 1 thẻ H1)";
-			}
-			if ( '' !== $focus_kw ) {
-				if ( false === $crawl['kw_in_title'] && false === $crawl['kw_in_h1'] ) {
-					$verified_causes[] = "Focus Keyword '{$focus_kw}' chưa xuất hiện trong cả Title và H1";
-				} elseif ( false === $crawl['kw_in_title'] ) {
-					$verified_causes[] = "Focus Keyword '{$focus_kw}' chưa xuất hiện trong SEO Title";
-				} elseif ( false === $crawl['kw_in_h1'] ) {
-					$verified_causes[] = "Focus Keyword '{$focus_kw}' chưa xuất hiện trong thẻ H1";
+			if ( ! $is_cro_task ) {
+				if ( 0 === $crawl['title_len'] || $crawl['title_len'] < 30 || $crawl['title_len'] > 62 ) {
+					$kw_hint = '' !== $focus_kw ? "đặt '{$focus_kw}' ở nửa đầu, " : '';
+					$add_verified(
+						"Title chưa tối ưu ({$crawl['title_len']} ký tự, chuẩn 50–60)",
+						"Viết lại SEO Title chuẩn 50–60 ký tự (<= 580px), {$kw_hint}kèm con số/lợi ích nổi bật để tăng CTR"
+					);
+				}
+				if ( 0 === $crawl['meta_len'] ) {
+					$add_verified(
+						'Thiếu Meta Description',
+						'Viết Meta Description 120–155 ký tự tóm tắt giá trị chính, USP & lời kêu gọi hành động (CTA)'
+					);
+				} elseif ( $crawl['meta_len'] > 155 ) {
+					$add_verified(
+						"Meta Description quá dài ({$crawl['meta_len']} ký tự > 155)",
+						"Rút gọn Meta Description từ {$crawl['meta_len']} ký tự xuống 120–155 ký tự để tránh bị cắt trên SERP"
+					);
+				} elseif ( ! empty( $crawl['meta_echoes_title'] ) ) {
+					$add_verified(
+						'Meta Description lặp lại nguyên văn SEO Title (Templated Metadata)',
+						'Viết lại Meta Description khác với SEO Title (120–155 ký tự), bổ sung USP, giá/ưu đãi và CTA'
+					);
+				}
+				if ( ! empty( $crawl['is_outdated_year'] ) ) {
+					$old_yrs = implode( ', ', (array) ( $crawl['outdated_years'] ?? array() ) );
+					$add_verified(
+						"Title/Meta/Heading còn chứa năm cũ ({$old_yrs}) trong khi năm hiện tại là " . gmdate( 'Y' ),
+						'Cập nhật năm hiện tại (' . gmdate( 'Y' ) . ') vào SEO Title, Meta Description và các thẻ Heading'
+					);
 				}
 			}
-			if ( 0 === (int) ( $crawl['h2_count'] ?? 0 ) && (int) ( $crawl['word_count'] ?? 0 ) >= 300 ) {
-				$verified_causes[] = 'Thiếu thẻ Heading H2 chia cấu trúc nội dung';
+
+			if ( ! $is_cro_task && ! $is_ctr_task ) {
+				if ( 0 === (int) ( $crawl['h1_count'] ?? 0 ) ) {
+					$add_verified( 'Thiếu thẻ H1 chính trên trang', 'Bổ sung đúng 1 thẻ H1 chính chứa từ khóa mục tiêu ở đầu trang' );
+				} elseif ( (int) ( $crawl['h1_count'] ?? 0 ) > 1 ) {
+					$add_verified(
+						"Có nhiều thẻ H1 ({$crawl['h1_count']} thẻ, chuẩn là 1 thẻ H1)",
+						"Giữ lại đúng 1 thẻ H1 chính và chuyển các thẻ H1 còn lại thành H2"
+					);
+				}
+				if ( '' !== $focus_kw ) {
+					if ( false === $crawl['kw_in_title'] && false === $crawl['kw_in_h1'] ) {
+						$add_verified(
+							"Focus Keyword '{$focus_kw}' chưa xuất hiện trong cả Title và H1",
+							"Đưa Focus Keyword '{$focus_kw}' vào tự nhiên ở SEO Title và thẻ H1"
+						);
+					} elseif ( false === $crawl['kw_in_title'] ) {
+						$add_verified(
+							"Focus Keyword '{$focus_kw}' chưa xuất hiện trong SEO Title",
+							"Đưa Focus Keyword '{$focus_kw}' vào nửa đầu SEO Title"
+						);
+					} elseif ( false === $crawl['kw_in_h1'] ) {
+						$add_verified(
+							"Focus Keyword '{$focus_kw}' chưa xuất hiện trong thẻ H1",
+							"Chèn Focus Keyword '{$focus_kw}' vào thẻ H1 chính của trang"
+						);
+					}
+				}
+				if ( 0 === (int) ( $crawl['h2_count'] ?? 0 ) && (int) ( $crawl['word_count'] ?? 0 ) >= 300 ) {
+					$add_verified(
+						'Thiếu thẻ Heading H2 chia cấu trúc nội dung',
+						'Chia bài viết thành các mục rõ ràng bằng thẻ H2 chứa từ khóa phụ/ngữ nghĩa'
+					);
+				}
+				if ( ! $is_utility && ! empty( $crawl['is_thin_content'] ) ) {
+					$add_verified(
+						"Nội dung mỏng ({$crawl['word_count']} từ < 300 từ)",
+						'Mở rộng nội dung chuyên sâu đạt tối thiểu 600–1,000 từ, giải đáp trọn vẹn ý định tìm kiếm'
+					);
+				}
+				if ( (int) ( $crawl['imgs_missing_alt'] ?? 0 ) >= 2 ) {
+					$add_verified(
+						"Có {$crawl['imgs_missing_alt']} hình ảnh trong bài thiếu thuộc tính Alt",
+						"Bổ sung thuộc tính Alt mô tả ngắn gọn cho {$crawl['imgs_missing_alt']} hình ảnh còn thiếu"
+					);
+				}
 			}
-			if ( ! $is_utility && ! empty( $crawl['is_thin_content'] ) ) {
-				$verified_causes[] = "Nội dung mỏng ({$crawl['word_count']} từ < 300 từ)";
-			}
-			if ( ! empty( $crawl['is_outdated_year'] ) ) {
-				$old_yrs           = implode( ', ', (array) ( $crawl['outdated_years'] ?? array() ) );
-				$verified_causes[] = "Title/Meta/Heading còn chứa năm cũ ({$old_yrs}) trong khi năm hiện tại là " . gmdate( 'Y' );
-			}
+
 			if ( ! empty( $crawl['missing_faq'] ) ) {
-				$verified_causes[] = ( empty( $crawl['has_faq_section'] ) && empty( $crawl['has_faq_schema'] ) )
-					? 'Trang chưa có mục FAQ (H2/H3) và chưa có FAQPage Schema'
-					: ( empty( $crawl['has_faq_schema'] ) ? 'Thiếu FAQPage Schema JSON-LD' : 'Thiếu mục FAQ hiển thị (H2/H3) trên trang' );
-			}
-			if ( (int) ( $crawl['imgs_missing_alt'] ?? 0 ) >= 2 ) {
-				$verified_causes[] = "Có {$crawl['imgs_missing_alt']} hình ảnh trong bài thiếu thuộc tính Alt";
+				if ( empty( $crawl['has_faq_section'] ) && empty( $crawl['has_faq_schema'] ) ) {
+					$add_verified(
+						'Trang chưa có mục FAQ (H2/H3) và chưa có FAQPage Schema',
+						'Bổ sung mục FAQ (3–5 câu hỏi thường gặp dạng H2/H3) và gắn FAQPage Schema JSON-LD (Rank Math/Yoast FAQ Block)'
+					);
+				} elseif ( empty( $crawl['has_faq_schema'] ) ) {
+					$add_verified(
+						'Thiếu FAQPage Schema JSON-LD',
+						'Gắn FAQPage Schema JSON-LD cho các câu hỏi FAQ trên trang (Rank Math/Yoast FAQ Block hoặc JSON-LD)'
+					);
+				} else {
+					$add_verified(
+						'Thiếu mục FAQ hiển thị (H2/H3) trên trang',
+						'Hiển thị mục FAQ (H2/H3) trực tiếp trên trang để khớp với FAQPage Schema'
+					);
+				}
 			}
 		}
 
-		$is_cro_context = ( false !== mb_strpos( (string) ( $task['title'] ?? '' ), '[CRO/SXO]' ) )
-			|| ( false !== mb_strpos( (string) ( $task['title'] ?? '' ), 'chuyển đổi' ) )
-			|| ( $sessions >= 15 && 0 === $key_ev );
 		if ( ! $is_utility && $is_cro_context && $crawl['http_status'] > 0 && $crawl['http_status'] < 400 ) {
 			$is_bofu = self::is_bofu_url( $norm_p ) || '' !== $target_q;
 			if ( empty( $crawl['has_above_fold_cta'] ) ) {
-				$verified_causes[] = 'Thiếu nút CTA / Đặt dịch vụ ở màn hình đầu tiên (Above-the-fold)';
+				$add_verified(
+					'Thiếu nút CTA / Đặt dịch vụ ở màn hình đầu tiên (Above-the-fold)',
+					'Đưa nút CTA chính (Đặt Tour / Nhận Báo Giá) + tóm tắt giá/ưu đãi lên ngay màn hình đầu tiên (Above-the-fold), rút gọn mở bài <= 3 dòng'
+				);
 			}
 			if ( empty( $crawl['has_whatsapp_or_chat'] ) && empty( $crawl['has_booking_form'] ) ) {
-				$verified_causes[] = 'Không phát hiện Form đặt dịch vụ hoặc nút Chat nhanh (WhatsApp/Zalo/Tel)';
+				$add_verified(
+					'Không phát hiện Form đặt dịch vụ hoặc nút Chat nhanh (WhatsApp/Zalo/Tel)',
+					'Bổ sung Form đặt dịch vụ ngắn gọn và nút Chat nhanh nổi (WhatsApp/Zalo/Gọi ngay)'
+				);
 			}
 			if ( empty( $crawl['has_pricing_info'] ) && $is_bofu ) {
-				$verified_causes[] = 'Thiếu thông tin giá/khoảng giá minh bạch trên trang';
+				$add_verified(
+					'Thiếu thông tin giá/khoảng giá minh bạch trên trang',
+					'Hiển thị bảng giá hoặc khoảng giá khởi điểm minh bạch ngay gần nút CTA đầu trang'
+				);
 			}
 			if ( empty( $crawl['has_trust_signals'] ) ) {
-				$verified_causes[] = 'Thiếu tín hiệu tin cậy (Review/Rating/Cam kết hoàn tiền)';
+				$add_verified(
+					'Thiếu tín hiệu tin cậy (Review/Rating/Cam kết hoàn tiền)',
+					'Thêm thanh tín hiệu tin cậy (Review 4.9★, chứng nhận, chính sách hủy miễn phí) ngay cạnh CTA'
+				);
 			}
 			if ( empty( $crawl['has_commercial_schema'] ) && self::is_bofu_url( $norm_p ) ) {
-				$verified_causes[] = 'Thiếu Commercial Schema (Product/TouristTrip/Service/AggregateRating)';
+				$add_verified(
+					'Thiếu Commercial Schema (Product/TouristTrip/Service/AggregateRating)',
+					'Bổ sung Schema JSON-LD thương mại (TouristTrip / Product / Service + AggregateRating)'
+				);
 			}
 		}
 
@@ -2479,17 +2627,19 @@ class SWA_Sync
 		$ev_str  = "GSC: {$impr} impr, {$clicks} clicks (CTR {$ctr}%, Pos {$pos}) | GA4: {$sessions} sess, {$key_ev} conv | Crawl: HTTP {$crawl['http_status']}, Title {$crawl['title_len']} ký tự, Meta {$crawl['meta_len']} ký tự, H1={$crawl['h1_count']}, {$crawl['word_count']} từ, {$faq_ev}{$yr_ev}{$cro_ev}.";
 		if ( ! empty( $verified_causes ) ) {
 			$rc_str   = '[Đã xác minh] ' . implode( '; ', $verified_causes ) . '.';
+			$sol_str  = implode( '; ', $verified_fixes ) . '.';
 			$next_str = 'Khắc phục đầy đủ các điểm đã xác minh ở cột Giải pháp rồi bấm Đồng bộ ngay để kiểm chứng lại.';
 		} else {
 			$hyp      = (string) ( $task['cause'] ?? 'Có thể do cạnh tranh SERP hoặc thiếu backlink/internal link.' );
 			$rc_str   = "Chưa xác định nguyên nhân (Giả thuyết: {$hyp})";
+			$sol_str  = '';
 			$next_str = 'Kiểm tra trực tiếp SERP Top 3 đối thủ, lịch sử chỉnh sửa bài viết và GSC URL Inspection.';
 		}
 
 		$formatted = "Finding: {$finding}\nEvidence: {$ev_str}\nRoot Cause: {$rc_str}\nNext Step: {$next_str}";
 		$result    = array(
 			'cause'    => $formatted,
-			'solution' => '',
+			'solution' => $sol_str,
 		);
 		set_transient( $cache_key, $result, 2 * HOUR_IN_SECONDS );
 		return $result;
