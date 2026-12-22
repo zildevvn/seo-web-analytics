@@ -1255,7 +1255,8 @@ class SWA_Content {
 	}
 
 	/**
-	 * Find 3-5 related pages on the same domain and check if they already link to target_url.
+	 * Find 3-5 genuinely relevant pages on the same domain and check if they already link to target_url.
+	 * Uses corpus DF dampening, hub-and-spoke role fit, and strict semantic relevance (no automatic Homepage bias).
 	 */
 	private static function find_internal_link_candidates( int $site_id, string $target_url, string $target_path, string $query ): array {
 		$links = SWA_DB::get_site_links( $site_id );
@@ -1263,25 +1264,73 @@ class SWA_Content {
 			return array();
 		}
 
-		$tokens = self::build_semantic_tokens( $query, $target_path );
-		$scored = array();
+		$raw_graph   = get_post_meta( $site_id, '_swa_internal_link_graph', true );
+		$graph       = is_string( $raw_graph ) ? json_decode( $raw_graph, true ) : array();
+		$graph_pages = is_array( $graph['pages'] ?? null ) ? $graph['pages'] : array();
+
+		$corpus_pages = array();
+		$target_title = '';
+		$target_h2    = array();
+		$target_intent = '';
+
 		foreach ( $links as $lk ) {
 			$lk_path = SWA_Sync::normalize_path( (string) $lk->url );
+			$g_page  = $graph_pages[ $lk_path ] ?? array();
+			$p_title = (string) ( $g_page['title'] ?? $lk->label ?? '' );
+			$p_h2    = is_array( $g_page['h2'] ?? null ) ? $g_page['h2'] : array();
+
+			$corpus_pages[ $lk_path ] = array(
+				'url'            => (string) $lk->url,
+				'path'           => $lk_path,
+				'title'          => $p_title,
+				'h2'             => $p_h2,
+				'paragraphs'     => is_array( $g_page['paragraphs'] ?? null ) ? $g_page['paragraphs'] : array(),
+				'outbound_paths' => is_array( $g_page['outbound_paths'] ?? null ) ? $g_page['outbound_paths'] : array(),
+				'target_intent'  => (string) ( $lk->target_intent ?? '' ),
+			);
+
+			if ( $lk_path === $target_path ) {
+				$target_title  = $p_title;
+				$target_h2     = $p_h2;
+				$target_intent = (string) ( $lk->target_intent ?? '' );
+			}
+		}
+
+		$corpus_df  = self::compute_corpus_token_df( $corpus_pages );
+		$target_obj = array(
+			'url'           => $target_url,
+			'path'          => $target_path,
+			'title'         => $target_title,
+			'h2'            => $target_h2,
+			'focus_kw'      => $query,
+			'target_intent' => $target_intent,
+			'role'          => self::classify_link_page_role( $target_path, $target_title, $target_h2, $target_intent ),
+		);
+
+		$scored = array();
+		foreach ( $corpus_pages as $lk_path => $src_obj ) {
 			if ( $lk_path === $target_path ) {
 				continue;
 			}
-			$hay   = mb_strtolower( $lk_path . ' ' . (string) $lk->label );
-			$score = ( '/' === $lk_path ) ? 5 : 0; // Homepage is always a strong internal link source.
-			foreach ( $tokens as $tk ) {
-				if ( false !== mb_strpos( $hay, $tk ) ) {
-					$score += 2;
-				}
+			$src_obj['role'] = self::classify_link_page_role(
+				$lk_path,
+				(string) ( $src_obj['title'] ?? '' ),
+				$src_obj['h2'] ?? array(),
+				(string) ( $src_obj['target_intent'] ?? '' )
+			);
+			$eval = self::score_internal_link_candidate( $src_obj, $target_obj, $corpus_df, array(), true );
+			if ( ! $eval['eligible'] ) {
+				continue;
 			}
 			$scored[] = array(
-				'url'   => (string) $lk->url,
+				'url'   => $src_obj['url'],
 				'path'  => $lk_path,
-				'score' => $score,
+				'score' => $eval['score'],
 			);
+		}
+
+		if ( empty( $scored ) ) {
+			return array();
 		}
 
 		usort( $scored, static fn( $a, $b ) => $b['score'] <=> $a['score'] );
@@ -1290,17 +1339,7 @@ class SWA_Content {
 		$clean_target = untrailingslashit( strtok( $target_url, '?' ) );
 		$kw_parts     = array_values( array_filter( array_map( 'trim', explode( ',', $query ) ) ) );
 		$anchor_main  = ! empty( $kw_parts ) ? $kw_parts[0] : trim( str_replace( array( '-', '/' ), ' ', $target_path ) );
-		$anchors      = array_values(
-			array_unique(
-				array_filter(
-					array(
-						$kw_parts[0] ?? $anchor_main,
-						$kw_parts[1] ?? ( $anchor_main . ' guide' ),
-						$kw_parts[2] ?? ( 'book ' . $anchor_main ),
-					)
-				)
-			)
-		);
+		$anchors      = self::build_anchor_variants( $query, $target_path, $target_title, $target_obj['role'] );
 
 		$not_linked = array();
 		$already    = array();
@@ -1493,136 +1532,49 @@ class SWA_Content {
 			$perf_by_path[ $pp ] = $pr;
 		}
 
-		$tokenize = static function ( string $str ): array {
-			$stop = array( 'in', 'at', 'of', 'the', 'for', 'and', 'or', 'to', 'a', 'an', 'with', 'from', 'by', 'on', 'va', 'o', 'tai', 'cho', 'cua', 'la' );
-			$raw  = preg_split( '/[\s,.;:!?\/\-_]+/u', mb_strtolower( $str ) );
-			$out  = array();
-			foreach ( is_array( $raw ) ? $raw : array() as $t ) {
-				if ( mb_strlen( $t ) >= 3 && ! in_array( $t, $stop, true ) ) {
-					$out[] = $t;
-				}
-			}
-			return array_values( array_unique( $out ) );
-		};
-
-		// 1. Identify Target URLs that need internal links (low incoming links + high impressions or Page 2).
-		$targets = array();
-		foreach ( $pages as $t_path => $t_page ) {
-			if ( '/' === $t_path ) {
-				continue;
-			}
-			$pr        = $perf_by_path[ $t_path ] ?? array();
-			$impr      = (int) ( $pr['curr_impressions'] ?? 0 );
-			$pos       = round( (float) ( $pr['curr_position'] ?? 0 ), 1 );
-			$inc       = (int) ( $t_page['incoming_count'] ?? 0 );
-			$focus_kw  = trim( explode( ',', (string) ( $pr['primary_keyword'] ?? '' ) )[0] ?? '' );
-
-			// Prioritize pages with < 3 incoming links and either impressions >= 30 or a confirmed Focus Keyword.
-			if ( $inc < 3 && ( $impr >= 30 || '' !== $focus_kw ) ) {
-				$need_score = ( 0 === $inc ? 100 : ( 3 - $inc ) * 25 ) + min( 80, (int) round( $impr / 20 ) ) + ( ( $pos >= 5 && $pos <= 25 ) ? 30 : 0 );
-				$targets[]  = array(
-					'path'       => $t_path,
-					'url'        => (string) $t_page['url'],
-					'title'      => (string) ( $t_page['title'] ?? $t_path ),
-					'focus_kw'   => '' !== $focus_kw ? $focus_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $t_path ) ),
-					'kw_real'    => '' !== $focus_kw,
-					'incoming'   => $inc,
-					'impr'       => $impr,
-					'pos'        => $pos,
-					'need_score' => $need_score,
-				);
-			}
-		}
-
-		usort( $targets, static fn( $a, $b ) => $b['need_score'] <=> $a['need_score'] );
-		$targets = array_slice( $targets, 0, 5 );
-
+		$pairs = self::plan_internal_link_pairs( $pages, $perf_by_path );
 		$tasks = array();
-		foreach ( $targets as $tgt ) {
-			$t_tokens = $tokenize( $tgt['focus_kw'] . ' ' . $tgt['path'] );
-			$sources  = array();
 
-			foreach ( $pages as $s_path => $s_page ) {
-				if ( $s_path === $tgt['path'] ) {
-					continue;
-				}
-				// Skip if Source URL ALREADY links to Target URL.
-				if ( in_array( $tgt['path'], $s_page['outbound_paths'] ?? array(), true ) ) {
-					continue;
-				}
+		foreach ( $pairs as $pair ) {
+			$tgt = $pair['target'];
+			$src = $pair['source'];
 
-				$s_pr    = $perf_by_path[ $s_path ] ?? array();
-				$s_impr  = (int) ( $s_pr['curr_impressions'] ?? 0 );
-				$s_click = (int) ( $s_pr['curr_clicks'] ?? 0 );
-				$s_hay   = mb_strtolower( $s_path . ' ' . ( $s_page['title'] ?? '' ) . ' ' . implode( ' ', $s_page['h2'] ?? array() ) );
-
-				$rel_score = ( '/' === $s_path ) ? 20 : 0;
-				foreach ( $t_tokens as $tk ) {
-					if ( false !== mb_strpos( $s_hay, $tk ) ) {
-						$rel_score += 8;
-					}
-				}
-				$rel_score += min( 30, (int) round( $s_impr / 50 ) ) + min( 20, $s_click );
-
-				if ( $rel_score > 0 ) {
-					$sources[] = array(
-						'path'       => $s_path,
-						'url'        => (string) $s_page['url'],
-						'title'      => (string) ( $s_page['title'] ?? $s_path ),
-						'h2'         => $s_page['h2'] ?? array(),
-						'paragraphs' => $s_page['paragraphs'] ?? array(),
-						'impr'       => $s_impr,
-						'clicks'     => $s_click,
-						'rel_score'  => $rel_score,
-					);
-				}
-			}
-
-			usort( $sources, static fn( $a, $b ) => $b['rel_score'] <=> $a['rel_score'] );
-			$picked_sources = array_slice( $sources, 0, 2 );
-
-			$anchor_pool = array(
+			$placement = self::pick_best_internal_link_placement(
+				$src['paragraphs'] ?? array(),
+				$src['h2'] ?? array(),
 				$tgt['focus_kw'],
-				'xem chi tiết ' . $tgt['focus_kw'],
-				$tgt['focus_kw'] . ' mới nhất',
+				$tgt['path']
 			);
 
-			foreach ( $picked_sources as $idx => $src ) {
-				$anchor    = $anchor_pool[ $idx % count( $anchor_pool ) ];
-				$placement = self::pick_best_internal_link_placement(
-					$src['paragraphs'] ?? array(),
-					$src['h2'] ?? array(),
-					$tgt['focus_kw'],
-					$tgt['path']
-				);
+			$prio    = ( 0 === $tgt['incoming'] && $tgt['impr'] >= 100 ) ? 'P1' : 'P2';
+			$kw_note = $tgt['kw_real'] ? "Focus KW (WP-Admin): '{$tgt['focus_kw']}'" : "Chủ đề URL: '{$tgt['focus_kw']}'";
+			$fit_lbl = $pair['fit_label'] ?? 'Liên quan ngữ nghĩa & Topic Cluster';
 
-				$prio    = ( 0 === $tgt['incoming'] && $tgt['impr'] >= 100 ) ? 'P1' : 'P2';
-				$kw_note = $tgt['kw_real'] ? "Focus KW (WP-Admin): '{$tgt['focus_kw']}'" : "Chủ đề URL: '{$tgt['focus_kw']}'";
-
-				$tasks[] = array(
-					'site_id'            => $site_id,
-					'priority'           => $prio,
-					'title'              => "[Internal Link] Trỏ từ {$src['path']} → {$tgt['path']}",
-					'evidence'           => "Trang đích {$tgt['path']} mới có {$tgt['incoming']} internal link trỏ về ({$tgt['impr']} impr, Pos {$tgt['pos']}, {$kw_note}). Trang nguồn {$src['path']} ({$src['impr']} impr) chưa có link trỏ về trang đích.",
-					'target_url'         => $tgt['url'],
-					'target_query'       => $tgt['focus_kw'],
-					'cause'              => "Trang nguồn {$src['path']} có liên quan chủ đề nhưng chưa truyền sức mạnh (Link Juice) và tín hiệu ngữ cảnh sang {$tgt['path']}.",
-					'solution'           => "1. Mở trang nguồn để sửa: {$src['url']}\n2. Vị trí chèn: {$placement}\n3. Gắn Anchor Text: '{$anchor}' → trỏ về {$tgt['url']}",
-					'expected_kpi'       => "Tăng Internal Link trỏ về {$tgt['path']} (từ {$tgt['incoming']} lên >= " . ( $tgt['incoming'] + 2 ) . ") và cải thiện thứ hạng '{$tgt['focus_kw']}'.",
-					'measurement_method' => 'Quét lại Internal Link toàn Site để xác nhận link đã được gắn & theo dõi thứ hạng sau 14–28 ngày.',
-				);
-			}
+			$tasks[] = array(
+				'site_id'            => $site_id,
+				'priority'           => $prio,
+				'title'              => "[Internal Link] Trỏ từ {$src['path']} → {$tgt['path']}",
+				'evidence'           => "Trang đích {$tgt['path']} ({$tgt['role']}) mới có {$tgt['incoming']} internal link trỏ về ({$tgt['impr']} impr, Pos {$tgt['pos']}, {$kw_note}). Trang nguồn {$src['path']} ({$src['role']}, {$src['impr']} impr) đạt {$fit_lbl} và chưa trỏ về trang đích.",
+				'target_url'         => $tgt['url'],
+				'target_query'       => $tgt['focus_kw'],
+				'cause'              => "Trang nguồn {$src['path']} cùng cụm chủ đề ({$fit_lbl}) nhưng chưa truyền ngữ cảnh và sức mạnh liên kết sang {$tgt['path']}.",
+				'solution'           => "1. Mở trang nguồn để sửa: {$src['url']}\n2. Vị trí chèn: {$placement}\n3. Gắn Anchor Text: '{$pair['anchor']}' → trỏ về {$tgt['url']}",
+				'expected_kpi'       => "Tăng Internal Link trỏ về {$tgt['path']} (từ {$tgt['incoming']} lên >= " . ( $tgt['incoming'] + 2 ) . ") và cải thiện thứ hạng '{$tgt['focus_kw']}'.",
+				'measurement_method' => 'Quét lại Internal Link toàn Site để xác nhận link đã được gắn & theo dõi thứ hạng sau 14–28 ngày.',
+			);
 		}
 
 		$created = 0;
-		if ( $sync_actions && ! empty( $tasks ) ) {
+		if ( $sync_actions ) {
 			$existing = SWA_DB::get_actions( $site_id );
 			$seen     = array();
 			foreach ( $existing as $ex ) {
 				$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = $ex;
 			}
+			$new_keys = array();
 			foreach ( $tasks as $tk ) {
-				$k = md5( strtolower( $tk['priority'] . '|' . $tk['title'] ) );
+				$k              = md5( strtolower( $tk['priority'] . '|' . $tk['title'] ) );
+				$new_keys[ $k ] = true;
 				if ( isset( $seen[ $k ] ) ) {
 					$ex_row = $seen[ $k ];
 					if ( 'todo' === ( $ex_row['status'] ?? '' ) ) {
@@ -1637,12 +1589,475 @@ class SWA_Content {
 				SWA_DB::save_action( $tk );
 				++$created;
 			}
+
+			// Remove stale 'todo' [Internal Link] tasks that no longer pass semantic/cluster/link-budget rules.
+			foreach ( $existing as $ex ) {
+				$ex_title = (string) ( $ex['title'] ?? '' );
+				$ex_key   = md5( strtolower( ( $ex['priority'] ?? '' ) . '|' . $ex_title ) );
+				if ( 'todo' === ( $ex['status'] ?? '' ) && 0 === strpos( $ex_title, '[Internal Link]' ) && ! isset( $new_keys[ $ex_key ] ) ) {
+					SWA_DB::delete_action( (int) $ex['id'] );
+				}
+			}
 		}
 
 		return array(
 			'tasks'   => $tasks,
 			'created' => $created,
 		);
+	}
+
+	/**
+	 * Plan balanced, semantically relevant, hub-and-spoke internal link pairs across a site graph.
+	 *
+	 * @param array $pages        Map of path => page graph data.
+	 * @param array $perf_by_path Map of path => performance/keyword row.
+	 * @return array List of planned pairs: ['target' => ..., 'source' => ..., 'anchor' => ..., 'eval' => ..., 'fit_label' => ...].
+	 */
+	public static function plan_internal_link_pairs( array $pages, array $perf_by_path = array() ): array {
+		if ( empty( $pages ) ) {
+			return array();
+		}
+
+		$enriched  = array();
+		$normalize = static function ( string $url_or_path ): string {
+			if ( class_exists( 'SWA_Sync' ) ) {
+				return SWA_Sync::normalize_path( $url_or_path );
+			}
+			$p = (string) wp_parse_url( $url_or_path, PHP_URL_PATH );
+			$p = '/' . ltrim( $p, '/' );
+			return '/' === $p ? '/' : untrailingslashit( $p ) . '/';
+		};
+
+		foreach ( $pages as $raw_path => $page ) {
+			$path   = $normalize( (string) ( $page['path'] ?? $raw_path ) );
+			$pr     = $perf_by_path[ $path ] ?? array();
+			$title  = (string) ( $page['title'] ?? $pr['label'] ?? $path );
+			$h2     = is_array( $page['h2'] ?? null ) ? $page['h2'] : array();
+			$intent = (string) ( $pr['target_intent'] ?? $page['target_intent'] ?? '' );
+
+			$enriched[ $path ] = array(
+				'path'           => $path,
+				'url'            => (string) ( $page['url'] ?? $path ),
+				'title'          => $title,
+				'h2'             => $h2,
+				'paragraphs'     => is_array( $page['paragraphs'] ?? null ) ? $page['paragraphs'] : array(),
+				'outbound_paths' => is_array( $page['outbound_paths'] ?? null ) ? $page['outbound_paths'] : array(),
+				'incoming_count' => (int) ( $page['incoming_count'] ?? 0 ),
+				'impr'           => (int) ( $pr['curr_impressions'] ?? $page['impr'] ?? 0 ),
+				'clicks'         => (int) ( $pr['curr_clicks'] ?? $page['clicks'] ?? 0 ),
+				'pos'            => round( (float) ( $pr['curr_position'] ?? $page['pos'] ?? 0 ), 1 ),
+				'primary_kw_raw' => (string) ( $pr['primary_keyword'] ?? $page['primary_keyword'] ?? '' ),
+				'target_intent'  => $intent,
+				'role'           => self::classify_link_page_role( $path, $title, $h2, $intent ),
+			);
+		}
+
+		$corpus_df = self::compute_corpus_token_df( $enriched );
+
+		// 1. Identify Target URLs that genuinely need internal links.
+		$targets = array();
+		foreach ( $enriched as $t_path => $t_page ) {
+			if ( '/' === $t_path ) {
+				continue;
+			}
+			$focus_kw = trim( explode( ',', $t_page['primary_kw_raw'] )[0] ?? '' );
+			if ( $t_page['incoming_count'] < 3 && ( $t_page['impr'] >= 30 || '' !== $focus_kw ) ) {
+				$role_boost = in_array( $t_page['role'], array( 'money', 'pillar' ), true ) ? 20 : 0;
+				$need_score = ( 0 === $t_page['incoming_count'] ? 100 : ( 3 - $t_page['incoming_count'] ) * 25 )
+					+ min( 80, (int) round( $t_page['impr'] / 20 ) )
+					+ ( ( $t_page['pos'] >= 5 && $t_page['pos'] <= 25 ) ? 30 : 0 )
+					+ $role_boost;
+
+				$t_page['focus_kw']   = '' !== $focus_kw ? $focus_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $t_path ) );
+				$t_page['kw_real']    = '' !== $focus_kw;
+				$t_page['incoming']   = $t_page['incoming_count'];
+				$t_page['need_score'] = $need_score;
+				$targets[]            = $t_page;
+			}
+		}
+
+		usort( $targets, static fn( $a, $b ) => $b['need_score'] <=> $a['need_score'] );
+		$targets = array_slice( $targets, 0, 5 );
+
+		$pairs        = array();
+		$source_usage = array();
+
+		foreach ( $targets as $tgt ) {
+			$candidates = array();
+			foreach ( $enriched as $s_path => $src ) {
+				$eval = self::score_internal_link_candidate( $src, $tgt, $corpus_df, $source_usage, false );
+				if ( ! $eval['eligible'] ) {
+					continue;
+				}
+				$candidates[] = array(
+					'source' => $src,
+					'eval'   => $eval,
+				);
+			}
+
+			usort(
+				$candidates,
+				static function ( $a, $b ) {
+					$cmp = $b['eval']['score'] <=> $a['eval']['score'];
+					if ( 0 !== $cmp ) {
+						return $cmp;
+					}
+					return $b['eval']['semantic_score'] <=> $a['eval']['semantic_score'];
+				}
+			);
+
+			$picked  = array_slice( $candidates, 0, 2 );
+			$anchors = self::build_anchor_variants(
+				$tgt['primary_kw_raw'] ?: $tgt['focus_kw'],
+				$tgt['path'],
+				$tgt['title'],
+				$tgt['role']
+			);
+
+			foreach ( $picked as $idx => $item ) {
+				$src_path                  = $item['source']['path'];
+				$source_usage[ $src_path ] = ( $source_usage[ $src_path ] ?? 0 ) + 1;
+
+				$fit_label = sprintf(
+					'%s → %s (semantic %d, %d từ khóa chung)',
+					$item['source']['role'],
+					$tgt['role'],
+					$item['eval']['semantic_score'],
+					$item['eval']['specific_hits']
+				);
+
+				$pairs[] = array(
+					'target'    => $tgt,
+					'source'    => $item['source'],
+					'anchor'    => $anchors[ $idx % count( $anchors ) ] ?? $tgt['focus_kw'],
+					'eval'      => $item['eval'],
+					'fit_label' => $fit_label,
+				);
+			}
+		}
+
+		return $pairs;
+	}
+
+	/**
+	 * Classify a page's architectural role for hub-and-spoke internal linking:
+	 * 'home', 'money', 'pillar', or 'spoke'.
+	 */
+	public static function classify_link_page_role( string $path, string $title = '', array $h2_list = array(), string $target_intent = '' ): string {
+		$norm = '/' === $path || '' === $path ? '/' : '/' . trim( $path, '/' ) . '/';
+		if ( '/' === $norm ) {
+			return 'home';
+		}
+
+		$hay_path  = mb_strtolower( $norm );
+		$hay_full  = mb_strtolower( $norm . ' ' . $title );
+		$intent    = mb_strtolower( trim( $target_intent ) );
+
+		// Explicit informational / blog / listicle patterns are always 'spoke' unless explicitly transactional.
+		$is_blog_pattern = (bool) preg_match(
+			'#(^/(blog|news|tin-tuc|cam-nang|guides?|articles?|posts?)/|(?:^|[-_/])(top-\d+|things-to-|things-know|what-to-|how-to-|when-to-|why-|best-time|weather|tips|itinerary)(?:$|[-_/]))#i',
+			$hay_path
+		);
+		if ( $is_blog_pattern && 'transactional' !== $intent ) {
+			return 'spoke';
+		}
+
+		// Commercial / BOFU money pages.
+		$is_bofu = class_exists( 'SWA_Sync' )
+			? SWA_Sync::is_bofu_url( $norm, $title )
+			: (bool) preg_match( '/(tour|tours|package|packages|price|pricing|booking|book|rental|rent|charter|service|services|transfer|ticket|tickets|combo|voucher|dat-tour|bang-gia|thue-xe|dich-vu|ve-)/i', $hay_full );
+
+		if ( $is_bofu || in_array( $intent, array( 'transactional', 'commercial' ), true ) ) {
+			// Broad category hubs (e.g. /tours/, /hoi-an-tours/ with >= 4 H2s or category slug) act as 'pillar'.
+			$segments = array_values( array_filter( explode( '/', trim( $norm, '/' ) ) ) );
+			if ( count( $segments ) === 1 && ( preg_match( '/^\/(tours|services|packages|destinations|category|danh-muc)\/$/i', $norm ) || ( count( $h2_list ) >= 4 && preg_match( '/-(tours|packages|destinations|services)\/$/i', $norm ) ) ) ) {
+				return 'pillar';
+			}
+			return 'money';
+		}
+
+		// Broad informational hub / pillar guide (single shallow segment + rich section structure).
+		$segments = array_values( array_filter( explode( '/', trim( $norm, '/' ) ) ) );
+		if ( count( $segments ) === 1 && ( count( $h2_list ) >= 4 || preg_match( '/(complete-guide|travel-guide|ultimate-guide|destinations?|cam-nang)/i', $hay_path ) ) ) {
+			return 'pillar';
+		}
+
+		return 'spoke';
+	}
+
+	/**
+	 * Compute document frequency (DF) of tokens across all site pages to dampen site-wide generic terms.
+	 */
+	public static function compute_corpus_token_df( array $pages ): array {
+		$df    = array();
+		$total = count( $pages );
+
+		foreach ( $pages as $page ) {
+			$path  = (string) ( is_array( $page ) ? ( $page['path'] ?? '' ) : ( $page->path ?? '' ) );
+			$title = (string) ( is_array( $page ) ? ( $page['title'] ?? $page['label'] ?? '' ) : ( $page->label ?? '' ) );
+			$h2    = is_array( $page ) && is_array( $page['h2'] ?? null ) ? implode( ' ', $page['h2'] ) : '';
+
+			$tokens = self::build_semantic_tokens( $title . ' ' . $h2, $path );
+			foreach ( $tokens as $tk ) {
+				$df[ $tk ] = ( $df[ $tk ] ?? 0 ) + 1;
+			}
+		}
+
+		return array(
+			'total' => $total,
+			'df'    => $df,
+		);
+	}
+
+	/**
+	 * Extract specific topical tokens and multi-word phrases, filtering generic stopwords and site-wide high-DF tokens.
+	 */
+	public static function extract_topical_profile( string $query, string $path, string $title = '', array $corpus_df = array() ): array {
+		$generic_stop = array(
+			'tour', 'tours', 'travel', 'guide', 'guides', 'tips', 'thing', 'things', 'know',
+			'visit', 'trip', 'trips', 'blog', 'news', 'page', 'info', 'review', 'reviews',
+			'best', 'top', 'good', 'great', 'must', 'see', 'experience', 'experiences',
+			'vietnam', 'du', 'lich', 'kinh', 'nghiem', 'huong', 'dan', 'chia', 'se',
+			'moi', 'nhat', 'hay', 'dep', 'gia', 'dat', 'book', 'booking', 'package', 'packages',
+			'day', 'days', 'half', 'full', 'private', 'group', 'from', 'with',
+			'about', 'when', 'where', 'why', 'which', 'who', 'will', 'can', 'should', 'need',
+			'want', 'make', 'get', 'time', 'year', '2024', '2025', '2026', '2027',
+			'complete', 'ultimate', 'itinerary', 'price', 'prices', 'cost', 'ticket', 'tickets',
+			'service', 'services', 'combo', 'voucher', 'recommend', 'recommended', 'popular',
+			'famous', 'beautiful', 'amazing', 'local', 'places', 'place', 'spot', 'spots',
+			'activity', 'activities', 'attraction', 'attractions', 'destination', 'destinations',
+			'explore', 'discover', 'tai', 'khi', 'bao', 'nhieu', 'choi', 'uong', 'nghi',
+			'khach', 'san', 'diem', 'den', 'tham', 'quan', 'tron', 'goi', 'chat', 'luong',
+			'dich', 'vu', 'bang',
+		);
+
+		$token_input = '' !== trim( $query ) ? $query : $title;
+		$all_tokens  = self::build_semantic_tokens( $token_input, $path );
+		$total       = (int) ( $corpus_df['total'] ?? 0 );
+		$df_map      = is_array( $corpus_df['df'] ?? null ) ? $corpus_df['df'] : array();
+		$df_thresh   = $total >= 5 ? max( 3, (int) ceil( $total * 0.35 ) ) : PHP_INT_MAX;
+
+		$specific = array();
+		foreach ( $all_tokens as $tk ) {
+			if ( in_array( $tk, $generic_stop, true ) ) {
+				continue;
+			}
+			if ( ( $df_map[ $tk ] ?? 0 ) >= $df_thresh ) {
+				continue;
+			}
+			$specific[] = $tk;
+		}
+
+		// Build meaningful 2-word phrases from query (or slug if query is empty) using specific tokens.
+		$phrases   = array();
+		$kw_source = '' !== trim( $query )
+			? explode( ',', $query )[0]
+			: trim( str_replace( array( '/', '-', '_' ), ' ', $path ) );
+		$kw_words  = preg_split( '/[\s,\.\;\:\!\?\-\/_]+/u', mb_strtolower( trim( (string) $kw_source ) ) );
+		$kw_words  = is_array( $kw_words ) ? array_values( array_filter( $kw_words, static fn( $w ) => mb_strlen( $w ) >= 2 ) ) : array();
+
+		$specific_set = array_flip( $specific );
+		for ( $i = 0; $i < count( $kw_words ) - 1; $i++ ) {
+			$w1 = $kw_words[ $i ];
+			$w2 = $kw_words[ $i + 1 ];
+			if ( isset( $specific_set[ $w1 ] ) && isset( $specific_set[ $w2 ] ) ) {
+				$phrases[] = $w1 . ' ' . $w2;
+			}
+		}
+
+		return array(
+			'all_tokens'      => $all_tokens,
+			'specific_tokens' => array_values( array_unique( $specific ) ),
+			'phrases'         => array_values( array_unique( $phrases ) ),
+		);
+	}
+
+	/**
+	 * Score a candidate (source, target) internal link pair using semantic relevance,
+	 * hub-and-spoke role fit, bounded authority tie-breaker, and link-budget caps.
+	 */
+	public static function score_internal_link_candidate(
+		array $source,
+		array $target,
+		array $corpus_df = array(),
+		array $source_usage = array(),
+		bool $allow_already_linked = false
+	): array {
+		$s_path     = (string) ( $source['path'] ?? '' );
+		$t_path     = (string) ( $target['path'] ?? '' );
+		$s_role     = (string) ( $source['role'] ?? self::classify_link_page_role( $s_path, (string) ( $source['title'] ?? '' ), $source['h2'] ?? array(), (string) ( $source['target_intent'] ?? '' ) ) );
+		$t_role     = (string) ( $target['role'] ?? self::classify_link_page_role( $t_path, (string) ( $target['title'] ?? '' ), $target['h2'] ?? array(), (string) ( $target['target_intent'] ?? '' ) ) );
+		$s_outbound = is_array( $source['outbound_paths'] ?? null ) ? $source['outbound_paths'] : array();
+
+		$reject = static fn( string $reason ): array => array(
+			'eligible'        => false,
+			'score'           => 0,
+			'semantic_score'  => 0,
+			'specific_hits'   => 0,
+			'phrase_hits'     => 0,
+			'hub_spoke_bonus' => 0,
+			'authority_bonus' => 0,
+			'budget_penalty'  => 0,
+			'reason'          => $reason,
+		);
+
+		if ( '' === $s_path || '' === $t_path || $s_path === $t_path ) {
+			return $reject( 'self_or_empty' );
+		}
+		if ( ! $allow_already_linked && in_array( $t_path, $s_outbound, true ) ) {
+			return $reject( 'already_linked' );
+		}
+
+		// Link budget caps per source page across a plan.
+		$used_count = (int) ( $source_usage[ $s_path ] ?? 0 );
+		if ( 'home' === $s_role ) {
+			if ( ! in_array( $t_role, array( 'pillar', 'money' ), true ) ) {
+				return $reject( 'home_to_spoke_disallowed' );
+			}
+			if ( $used_count >= 1 ) {
+				return $reject( 'home_budget_exhausted' );
+			}
+		} elseif ( $used_count >= 2 ) {
+			return $reject( 'source_budget_exhausted' );
+		}
+
+		$target_kw = (string) ( $target['focus_kw'] ?? $target['primary_kw_raw'] ?? '' );
+		$profile   = self::extract_topical_profile( $target_kw, $t_path, (string) ( $target['title'] ?? '' ), $corpus_df );
+
+		$s_path_title = mb_strtolower( str_replace( array( '/', '-', '_' ), ' ', $s_path ) . ' ' . (string) ( $source['title'] ?? '' ) );
+		$s_h2_str     = mb_strtolower( implode( ' ', is_array( $source['h2'] ?? null ) ? $source['h2'] : array() ) );
+		$s_para_parts = array();
+		foreach ( is_array( $source['paragraphs'] ?? null ) ? $source['paragraphs'] : array() as $p ) {
+			$s_para_parts[] = is_array( $p ) ? (string) ( $p['text'] ?? '' ) : (string) $p;
+		}
+		$s_para_str = mb_strtolower( implode( ' ', $s_para_parts ) );
+
+		$semantic_score = 0;
+		$specific_hits  = 0;
+		$phrase_hits    = 0;
+
+		$has_phrase = static function ( string $haystack, string $phrase ): bool {
+			if ( '' === $haystack || '' === $phrase ) {
+				return false;
+			}
+			$parts   = preg_split( '/\s+/u', trim( $phrase ) );
+			$pattern = implode( '\s+', array_map( static fn( $p ) => preg_quote( $p, '/' ), $parts ?: array( $phrase ) ) );
+			return 1 === preg_match( '/(?<![\p{L}\p{N}])' . $pattern . 's?(?![\p{L}\p{N}])/u', $haystack );
+		};
+
+		$has_token = static function ( string $haystack, string $token ): bool {
+			if ( '' === $haystack || '' === $token ) {
+				return false;
+			}
+			return 1 === preg_match( '/(?<![\p{L}\p{N}])' . preg_quote( $token, '/' ) . 's?(?![\p{L}\p{N}])/u', $haystack );
+		};
+
+		foreach ( $profile['phrases'] as $ph ) {
+			if ( $has_phrase( $s_path_title, $ph ) || $has_phrase( $s_h2_str, $ph ) ) {
+				$semantic_score += 24;
+				++$phrase_hits;
+			} elseif ( '' !== $s_para_str && $has_phrase( $s_para_str, $ph ) ) {
+				$semantic_score += 10;
+				++$phrase_hits;
+			}
+		}
+
+		foreach ( $profile['specific_tokens'] as $tk ) {
+			if ( $has_token( $s_path_title, $tk ) ) {
+				$semantic_score += 12;
+				++$specific_hits;
+			} elseif ( $has_token( $s_h2_str, $tk ) ) {
+				$semantic_score += 8;
+				++$specific_hits;
+			} elseif ( '' !== $s_para_str && $has_token( $s_para_str, $tk ) ) {
+				$semantic_score += 4;
+				++$specific_hits;
+			}
+		}
+
+		// Mandatory semantic relevance gate.
+		if ( ( 0 === $specific_hits && 0 === $phrase_hits ) || $semantic_score < 12 ) {
+			return $reject( 'insufficient_topical_relevance' );
+		}
+		if ( count( $profile['specific_tokens'] ) >= 3 && $specific_hits < 2 && 0 === $phrase_hits ) {
+			return $reject( 'insufficient_cluster_overlap' );
+		}
+		if ( in_array( $s_role, array( 'spoke', 'money' ), true ) && $s_role === $t_role && $specific_hits < 2 && 0 === $phrase_hits ) {
+			return $reject( 'spoke_cluster_mismatch' );
+		}
+
+		// Hub-and-Spoke architectural fit.
+		$hub_spoke_bonus = 0;
+		if ( 'spoke' === $s_role && in_array( $t_role, array( 'money', 'pillar' ), true ) ) {
+			$hub_spoke_bonus = 12;
+		} elseif ( 'pillar' === $s_role && in_array( $t_role, array( 'spoke', 'money' ), true ) ) {
+			$hub_spoke_bonus = 10;
+		} elseif ( 'spoke' === $s_role && 'spoke' === $t_role ) {
+			$hub_spoke_bonus = 6;
+		} elseif ( 'money' === $s_role && 'money' === $t_role ) {
+			$hub_spoke_bonus = 4;
+		} elseif ( 'money' === $s_role && 'spoke' === $t_role ) {
+			$hub_spoke_bonus = -8;
+		}
+
+		// Bounded authority tie-breaker (max +15, never overrides topical relevance).
+		$s_impr          = (int) ( $source['impr'] ?? 0 );
+		$s_click         = (int) ( $source['clicks'] ?? 0 );
+		$authority_bonus = min( 10, (int) round( $s_impr / 200 ) ) + min( 5, (int) round( $s_click / 10 ) );
+
+		// Outbound link bloat & per-plan diversity penalty.
+		$budget_penalty = 0;
+		$out_count      = count( $s_outbound );
+		if ( $out_count >= 25 ) {
+			$budget_penalty += 15;
+		} elseif ( $out_count >= 15 ) {
+			$budget_penalty += 8;
+		}
+		if ( $used_count > 0 ) {
+			$budget_penalty += $used_count * ( 'spoke' === $s_role ? 18 : 12 );
+		}
+
+		$total_score = $semantic_score + $hub_spoke_bonus + $authority_bonus - $budget_penalty;
+		if ( $total_score < 12 ) {
+			return $reject( 'score_below_threshold' );
+		}
+
+		return array(
+			'eligible'        => true,
+			'score'           => $total_score,
+			'semantic_score'  => $semantic_score,
+			'specific_hits'   => $specific_hits,
+			'phrase_hits'     => $phrase_hits,
+			'hub_spoke_bonus' => $hub_spoke_bonus,
+			'authority_bonus' => $authority_bonus,
+			'budget_penalty'  => $budget_penalty,
+			'reason'          => 'matched',
+		);
+	}
+
+	/**
+	 * Build natural, language- and intent-aligned anchor text variants (avoiding generic or mixed-language anchors).
+	 */
+	private static function build_anchor_variants( string $query, string $target_path, string $target_title, string $target_role ): array {
+		$kw_parts = array_values( array_filter( array_map( 'trim', explode( ',', $query ) ) ) );
+		$main     = ! empty( $kw_parts ) ? $kw_parts[0] : trim( str_replace( array( '-', '/', '_' ), ' ', $target_path ) );
+		$is_vi    = (bool) preg_match( '/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/iu', $main . ' ' . $target_title );
+
+		$variants = array( $main );
+		if ( ! empty( $kw_parts[1] ) ) {
+			$variants[] = $kw_parts[1];
+		}
+		if ( ! empty( $kw_parts[2] ) ) {
+			$variants[] = $kw_parts[2];
+		}
+
+		if ( 'money' === $target_role ) {
+			$variants[] = $is_vi ? 'đặt ' . $main : $main . ' details';
+		} else {
+			$variants[] = $is_vi ? 'kinh nghiệm ' . $main : $main . ' guide';
+		}
+
+		return array_values( array_unique( array_filter( $variants ) ) );
 	}
 
 	/**
