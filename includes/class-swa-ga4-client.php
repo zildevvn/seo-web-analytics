@@ -68,7 +68,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 30,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',
@@ -180,7 +180,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 30,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',
@@ -263,7 +263,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 25,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',
@@ -346,7 +346,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 30,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',
@@ -436,7 +436,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 20,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',
@@ -528,7 +528,7 @@ class SWA_GA4_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 25,
+				'timeout' => 15,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',

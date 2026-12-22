@@ -9,15 +9,17 @@ description: Quy tắc tổng hợp để thực hiện Bước 1 "Phân tích S
 
 ---
 
-## 1. Phân Loại Focus Keyword (6 Loại Blog — Thứ Tự Ưu Tiên Cố Định)
+## 1. Phân Loại Focus Keyword (8 Loại Blog — Thứ Tự Ưu Tiên Cố Định)
 
 Nếu `Ghi chú biên tập` (`extra_notes`) chỉ định rõ `Loại blog: ...` hoặc `Loại bài: ...`, dùng đúng loại đó trước. Ngược lại, chỉ dựa vào **cụm chỉ ý định (intent modifier)** trong Focus Keyword (bỏ qua bổ ngữ tháng/năm/địa điểm), duyệt từ trên xuống, gặp loại đầu tiên khớp thì dừng:
 
-1. **`ticket_price` (Giá vé Địa điểm)**: `ticket`, `tickets`, `ticket price`, `entrance fee`, `entry fee`, `admission`, `buy/book tickets` (hoặc `price`/`cost`/`how much` đi cùng tên điểm tham quan có bán vé).
+0. **`cruise_port_guide` (Cẩm nang Cảng tàu biển & Shore Excursions)**: `cruise port`, `shore excursion`, `shore excursions`, `cruise ship`, `cruise terminal`, `port of call`, `cảng tàu biển`.
+1. **`ticket_price` (Giá vé Địa điểm)**: `ticket`, `tickets`, `ticket price`, `entrance fee`, `entry fee`, `admission`, `buy/book tickets` (hoặc `price`/`cost`/`how much` đi cùng tên điểm tham quan có bán vé — **không áp dụng** cho vé xe/tàu/phà tuyến di chuyển).
 2. **`event_guide` (Lễ hội & Sự kiện)**: `festival`, `fireworks`, `parade`, `ceremony`, `lantern`, `event`, `events`, hoặc tên lễ hội/sự kiện (`Tet`, `Lantern Festival`). (`when is` / `dates` chỉ tính khi đi cùng tên lễ hội/sự kiện).
 3. **`food_guide` (Cẩm nang Ẩm thực)**: Tên món ăn kèm `where to eat`, `best ... in [city]`, `restaurant`, `street food`, `food guide`, `price`, hoặc tên món đặc sản (`Cao Lau`, `Bun Bo Hue`).
 4. **`activities_guide` (Hoạt động & Lịch trình)**: `things to do`, `what to do`, `activities`, `things to see`, `attractions`, `itinerary`, `1 day / 3 days in`.
 5. **`weather_guide` (Thời tiết & Mùa đi)**: `weather`, `climate`, `temperature`, `rainy season`, `dry season`, `monsoon`, `typhoon season`, `best time to visit`, `[place] in [month/season]`, `what to wear`, `what to pack`.
+5b. **`transportation_guide` (Hướng dẫn Di chuyển / Tuyến đường)**: `how to get from`, `getting from`, `by private car / bus / limousine / train / motorbike / easy rider / ferry / speedboat`, `private car / shuttle bus / taxi / airport transfer from`, `airport transfer`, `bus / train / ferry / speedboat ticket(s)`, `from [Origin] to [Destination]`, `[Origin] to [Destination] [mode]`, `cách đi từ`, `xe từ`.
 6. **`destination_guide` (Hướng dẫn Điểm đến — mặc định)**: Tên địa điểm đứng riêng hoặc kèm `vietnam`, `travel guide`, `how to get to`, `where to stay`, `is ... worth visiting` (và khung gần nhất cho các loại khác ngoài `itinerary`).
 
 ---
@@ -75,7 +77,7 @@ Mỗi bản phân tích phải chỉ ra **3–4 khoảng trống cụ thể** th
 
 ## 7. Chiến Lược Từ Khóa (`keyword-density` — Không Ép `%`)
 
-- **Focus Keyword**: Bắt buộc xuất hiện tự nhiên ở **Title (nửa đầu)**, **H1 (nửa đầu, không trùng Title)**, **Slug**, **Meta Description**, và **đoạn Overview (100 từ đầu)**. Chỉ cần xuất hiện tự nhiên ở **1–2 `<h2>`**, không nhồi vào mọi `<h2>`/`<h3>`.
+- **Focus Keyword**: Bắt buộc xuất hiện tự nhiên ở **Title (nửa đầu)**, **H1 (nửa đầu, không trùng Title)**, **Slug**, **Meta Description**, và **câu đầu tiên của đoạn Overview (`overview_direct_answer` / `overview_html`, đúng 3 câu ~40–65 từ, mở trực tiếp bằng Focus Keyword và trả lời thẳng Search Intent chuẩn AI Overview)**. Chỉ cần xuất hiện tự nhiên ở **1–2 `<h2>`**, không nhồi vào mọi `<h2>`/`<h3>`.
 - **Secondary Keywords (5–8 cụm tiếng Anh)**: Phân bổ vào các `<h2>`/`<h3>` và thân bài.
 - **Semantic Terms (6–10 thuật ngữ tiếng Anh)**: Bao phủ các khái niệm, địa danh, phương tiện, trải nghiệm liên quan để tăng độ phủ ngữ nghĩa tự nhiên.
 

@@ -104,21 +104,39 @@ class SWA_GEO {
 		$cited_count    = 0;
 		$domain_tally   = array();
 
-		foreach ( $clean_prompts as $prompt ) {
-			$engine_res = '' !== $gemini_key
+		$last_req_ts = 0.0;
+		foreach ( $clean_prompts as $idx => $prompt ) {
+			if ( $idx > 0 && '' !== $gemini_key && $last_req_ts > 0.0 ) {
+				$elapsed_us = (int) round( ( microtime( true ) - $last_req_ts ) * 1000000 );
+				$wait_us    = 4000000 - $elapsed_us; // Cap at <= 15 RPM (1 req / 4s) for Free Tier.
+				if ( $wait_us > 0 ) {
+					usleep( $wait_us );
+				}
+			}
+			$last_req_ts = microtime( true );
+			$engine_res  = '' !== $gemini_key
 				? self::query_gemini_grounded( $gemini_key, $prompt )
 				: self::query_perplexity( $perplexity_key, $prompt );
 
+			if ( is_wp_error( $engine_res ) && '' !== $gemini_key && '' !== $perplexity_key ) {
+				$engine_res = self::query_perplexity( $perplexity_key, $prompt );
+			}
+
 			if ( is_wp_error( $engine_res ) ) {
+				$err_code  = $engine_res->get_error_code();
+				$err_msg   = $engine_res->get_error_message();
 				$results[] = array(
 					'prompt'          => $prompt,
 					'engine'          => '' !== $gemini_key ? 'Gemini' : 'Perplexity',
-					'error'           => $engine_res->get_error_message(),
+					'error'           => $err_msg,
 					'brand_mentioned' => false,
 					'domain_cited'    => false,
 					'citations'       => array(),
 					'excerpt'         => '',
 				);
+				if ( in_array( $err_code, array( 'swa_gemini_quota', 'swa_gemini_auth' ), true ) || preg_match( '/quota|rate[\s-]?limit|exceeded/i', $err_msg ) ) {
+					break;
+				}
 				continue;
 			}
 
@@ -139,7 +157,7 @@ class SWA_GEO {
 				$c_host = strtolower( preg_replace( '/^www\./i', '', (string) ( $cit['domain'] ?? wp_parse_url( $cit['url'] ?? '', PHP_URL_HOST ) ) ) );
 				if ( '' !== $c_host ) {
 					$domain_tally[ $c_host ] = ( $domain_tally[ $c_host ] ?? 0 ) + 1;
-					if ( '' !== $our_host && false !== strpos( $c_host, $our_host ) ) {
+					if ( self::is_host_match( $c_host, $our_host ) ) {
 						$domain_cited = true;
 					}
 				}
@@ -168,7 +186,7 @@ class SWA_GEO {
 			$top_domains[] = array(
 				'domain' => $dom,
 				'count'  => $cnt,
-				'is_us'  => ( '' !== $our_host && false !== strpos( $dom, $our_host ) ),
+				'is_us'  => self::is_host_match( (string) $dom, $our_host ),
 			);
 		}
 
@@ -186,8 +204,254 @@ class SWA_GEO {
 		);
 
 		update_post_meta( $site_id, '_swa_geo_visibility', wp_slash( wp_json_encode( $payload, JSON_UNESCAPED_UNICODE ) ) );
+		self::sync_visibility_to_verified_keywords( $site_id, $results );
 		self::sync_visibility_actions( $site_id, $payload );
 		return $payload;
+	}
+
+	/**
+	 * Match exact domain or subdomain (without false-positive substring matches like mydomain.com vs domain.com).
+	 */
+	private static function is_host_match( string $candidate_host, string $our_host ): bool {
+		$candidate = strtolower( preg_replace( '/^www\./i', '', trim( $candidate_host ) ) );
+		$ours      = strtolower( preg_replace( '/^www\./i', '', trim( $our_host ) ) );
+		if ( '' === $candidate || '' === $ours ) {
+			return false;
+		}
+		if ( $candidate === $ours ) {
+			return true;
+		}
+		$suffix = '.' . $ours;
+		return strlen( $candidate ) > strlen( $suffix ) && substr( $candidate, -strlen( $suffix ) ) === $suffix;
+	}
+
+	/**
+	 * Get verified GEO / AI Overview keyword map for a site.
+	 *
+	 * @return array<string, array>
+	 */
+	public static function get_verified_keywords( int $site_id ): array {
+		$raw = get_post_meta( $site_id, '_swa_geo_kw_verified', true );
+		$dec = is_string( $raw ) ? json_decode( $raw, true ) : array();
+		return is_array( $dec ) ? $dec : array();
+	}
+
+	/**
+	 * Sync Tab 09 AI Visibility results into per-keyword verified cache.
+	 */
+	private static function sync_visibility_to_verified_keywords( int $site_id, array $results ): void {
+		if ( empty( $results ) ) {
+			return;
+		}
+		$verified_map = self::get_verified_keywords( $site_id );
+		$now          = current_time( 'mysql' );
+		foreach ( $results as $r ) {
+			if ( ! empty( $r['error'] ) || empty( $r['prompt'] ) ) {
+				continue;
+			}
+			$q   = trim( (string) $r['prompt'] );
+			$key = mb_strtolower( $q );
+			if ( '' === $key ) {
+				continue;
+			}
+			$citations       = is_array( $r['citations'] ?? null ) ? array_slice( $r['citations'], 0, 5 ) : array();
+			$domain_cited    = ! empty( $r['domain_cited'] );
+			$brand_mentioned = ! empty( $r['brand_mentioned'] );
+			$has_aio         = ! empty( $citations );
+			$status          = $domain_cited ? 'cited' : ( $brand_mentioned ? 'mentioned' : ( $has_aio ? 'aio_other' : 'no_aio' ) );
+
+			$verified_map[ $key ] = array(
+				'query'           => $q,
+				'engine'          => (string) ( $r['engine'] ?? 'Gemini' ),
+				'has_ai_overview' => $has_aio,
+				'domain_cited'    => $domain_cited,
+				'url_cited'       => false,
+				'brand_mentioned' => $brand_mentioned,
+				'status'          => $status,
+				'citations'       => $citations,
+				'web_queries'     => array(),
+				'excerpt'         => (string) ( $r['excerpt'] ?? '' ),
+				'checked_at'      => $now,
+			);
+		}
+		update_post_meta( $site_id, '_swa_geo_kw_verified', wp_slash( wp_json_encode( $verified_map, JSON_UNESCAPED_UNICODE ) ) );
+	}
+
+	/**
+	 * Live-verify a batch of GSC keywords via Gemini Google Search Grounding / Perplexity Sonar
+	 * to determine real AI Overview / Grounded Search triggering & domain citation.
+	 *
+	 * @param int   $site_id Site CPT ID.
+	 * @param array $items   List of ['query' => string, 'page_url' => string] or query strings (max 10 per batch).
+	 * @return array|WP_Error
+	 */
+	public static function verify_keywords_batch( int $site_id, array $items ) {
+		$gemini_key     = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
+		$perplexity_key = trim( (string) get_option( 'swa_perplexity_api_key', '' ) );
+
+		if ( '' === $gemini_key && '' === $perplexity_key ) {
+			return new WP_Error(
+				'swa_no_ai_key',
+				__( 'Vui lòng nhập Google Gemini API Key (hoặc Perplexity API Key) trong SEO Analytics → Settings để xác minh AI Overview & GEO thật.', 'seo-web-analytics' )
+			);
+		}
+
+		$normalized = array();
+		$seen_keys  = array();
+		foreach ( $items as $it ) {
+			$q        = is_array( $it ) ? trim( (string) ( $it['query'] ?? '' ) ) : trim( (string) $it );
+			$page_url = is_array( $it ) ? trim( (string) ( $it['page_url'] ?? '' ) ) : '';
+			$k        = mb_strtolower( $q );
+			if ( '' === $k || isset( $seen_keys[ $k ] ) ) {
+				continue;
+			}
+			$seen_keys[ $k ] = true;
+			$normalized[]    = array(
+				'key'      => $k,
+				'query'    => $q,
+				'page_url' => $page_url,
+			);
+			if ( count( $normalized ) >= 10 ) {
+				break;
+			}
+		}
+
+		if ( empty( $normalized ) ) {
+			return new WP_Error( 'swa_no_keywords', __( 'Không có từ khóa hợp lệ để kiểm tra.', 'seo-web-analytics' ) );
+		}
+
+		$domain_url   = (string) get_post_meta( $site_id, '_swa_domain_url', true );
+		$gsc_site_url = (string) get_post_meta( $site_id, '_swa_gsc_site_url', true );
+		$brand_kws    = SWA_Sync::get_brand_keywords( $site_id, $gsc_site_url );
+		$our_host     = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $domain_url ?: $gsc_site_url, PHP_URL_HOST ) ) );
+		if ( '' === $our_host && 0 === strpos( $gsc_site_url, 'sc-domain:' ) ) {
+			$our_host = strtolower( preg_replace( '/^www\./i', '', substr( $gsc_site_url, 10 ) ) );
+		}
+
+		$verified_map    = self::get_verified_keywords( $site_id );
+		$batch_results   = array();
+		$now             = current_time( 'mysql' );
+		$quota_hit       = false;
+		$quota_error_msg = '';
+
+		$last_req_ts     = 0.0;
+		foreach ( $normalized as $idx => $item ) {
+			if ( $idx > 0 ) {
+				if ( '' !== $gemini_key && $last_req_ts > 0.0 ) {
+					$elapsed_us = (int) round( ( microtime( true ) - $last_req_ts ) * 1000000 );
+					$wait_us    = 4000000 - $elapsed_us; // Cap at <= 15 RPM (1 req / 4s) for Free Tier.
+					if ( $wait_us > 0 ) {
+						usleep( $wait_us );
+					}
+				} elseif ( '' === $gemini_key ) {
+					usleep( 350000 );
+				}
+			}
+			$last_req_ts = microtime( true );
+			$q           = $item['query'];
+			$k          = $item['key'];
+			$page_path  = '' !== $item['page_url'] ? (string) wp_parse_url( $item['page_url'], PHP_URL_PATH ) : '';
+			$engine_res = '' !== $gemini_key
+				? self::query_gemini_grounded( $gemini_key, $q )
+				: self::query_perplexity( $perplexity_key, $q );
+
+			if ( is_wp_error( $engine_res ) && '' !== $gemini_key && '' !== $perplexity_key ) {
+				$engine_res = self::query_perplexity( $perplexity_key, $q );
+			}
+
+			if ( is_wp_error( $engine_res ) ) {
+				$err_code = $engine_res->get_error_code();
+				$err_msg  = $engine_res->get_error_message();
+				$batch_results[] = array(
+					'query'  => $q,
+					'engine' => '' !== $gemini_key ? 'Gemini' : 'Perplexity',
+					'error'  => $err_msg,
+				);
+				if ( 'swa_gemini_quota' === $err_code || preg_match( '/quota|rate[\s-]?limit|exceeded/i', $err_msg ) ) {
+					$quota_hit       = true;
+					$quota_error_msg = $err_msg;
+					break;
+				}
+				if ( 'swa_gemini_auth' === $err_code ) {
+					$quota_error_msg = $err_msg;
+					break;
+				}
+				continue;
+			}
+
+			$text_lower      = mb_strtolower( $engine_res['text'] );
+			$brand_mentioned = false;
+			foreach ( $brand_kws as $kw ) {
+				if ( '' !== $kw && false !== mb_strpos( $text_lower, $kw ) ) {
+					$brand_mentioned = true;
+					break;
+				}
+			}
+			if ( ! $brand_mentioned && '' !== $our_host && false !== strpos( $text_lower, $our_host ) ) {
+				$brand_mentioned = true;
+			}
+
+			$domain_cited = false;
+			$url_cited    = false;
+			$citations    = is_array( $engine_res['citations'] ?? null ) ? $engine_res['citations'] : array();
+			foreach ( $citations as $cit ) {
+				$c_host     = strtolower( preg_replace( '/^www\./i', '', (string) ( $cit['domain'] ?? wp_parse_url( $cit['url'] ?? '', PHP_URL_HOST ) ) ) );
+				$c_url      = strtolower( (string) ( $cit['url'] ?? '' ) );
+				$c_url_host = strtolower( preg_replace( '/^www\./i', '', (string) wp_parse_url( $c_url, PHP_URL_HOST ) ) );
+				$c_title    = strtolower( (string) ( $cit['title'] ?? '' ) );
+
+				$is_our_cit = self::is_host_match( $c_host, $our_host )
+					|| self::is_host_match( $c_url_host, $our_host )
+					|| ( '' !== $our_host && '' !== $c_title && (bool) preg_match( '/(^|[^a-z0-9-])' . preg_quote( $our_host, '/' ) . '([^a-z0-9-]|$)/i', $c_title ) );
+
+				if ( $is_our_cit ) {
+					$domain_cited = true;
+					if ( '' !== $page_path && '/' !== $page_path && false !== strpos( $c_url, strtolower( $page_path ) ) ) {
+						$url_cited = true;
+					}
+				}
+			}
+
+			$web_queries     = is_array( $engine_res['web_search_queries'] ?? null ) ? $engine_res['web_search_queries'] : array();
+			$has_ai_overview = ! empty( $citations ) || ! empty( $web_queries );
+
+			if ( $domain_cited ) {
+				$status = 'cited';
+			} elseif ( $brand_mentioned ) {
+				$status = 'mentioned';
+			} elseif ( $has_ai_overview ) {
+				$status = 'aio_other';
+			} else {
+				$status = 'no_aio';
+			}
+
+			$entry = array(
+				'query'           => $q,
+				'engine'          => $engine_res['engine'],
+				'has_ai_overview' => $has_ai_overview,
+				'domain_cited'    => $domain_cited,
+				'url_cited'       => $url_cited,
+				'brand_mentioned' => $brand_mentioned,
+				'status'          => $status,
+				'citations'       => array_slice( $citations, 0, 5 ),
+				'web_queries'     => array_slice( $web_queries, 0, 4 ),
+				'excerpt'         => mb_substr( wp_strip_all_tags( $engine_res['text'] ), 0, 220 ),
+				'checked_at'      => $now,
+			);
+
+			$verified_map[ $k ] = $entry;
+			$batch_results[]    = $entry;
+		}
+
+		update_post_meta( $site_id, '_swa_geo_kw_verified', wp_slash( wp_json_encode( $verified_map, JSON_UNESCAPED_UNICODE ) ) );
+
+		return array(
+			'results'        => $batch_results,
+			'verified_map'   => $verified_map,
+			'checked_count'  => count( $batch_results ),
+			'quota_exceeded' => $quota_hit,
+			'quota_error'    => $quota_error_msg,
+		);
 	}
 
 	/**
@@ -268,65 +532,263 @@ class SWA_GEO {
 	}
 
 	/**
+	 * Ordered Gemini text-out models available on Free Tier:
+	 * prioritize 500 RPD / 15 RPM models first, then 20 RPD fallbacks.
+	 *
+	 * @return string[]
+	 */
+	public static function get_gemini_models(): array {
+		return array(
+			'gemini-3.1-flash-lite',  // 15 RPM, 500 RPD
+			'gemini-3.5-flash-lite',  // 15 RPM, 500 RPD
+			'gemini-2.5-flash-lite',  // 10 RPM, 20 RPD
+			'gemini-2.5-flash',       // 10 RPM, 250 RPD / Free Tier grounding fallback
+			'gemini-3.8-flash',       // 5 RPM, 20 RPD
+			'gemini-3.6-flash',       // 5 RPM, 20 RPD
+			'gemini-3-flash-preview', // 5 RPM, 20 RPD
+			'gemini-4-hydrogen',      // 5 RPM, 20 RPD
+		);
+	}
+
+	/** @var array<string,int> */
+	private static array $gemini_model_cooldowns = array();
+
+	/**
 	 * Call Google Gemini API with Google Search Grounding enabled.
 	 *
 	 * @return array|WP_Error
 	 */
 	private static function query_gemini_grounded( string $api_key, string $prompt ) {
-		$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $api_key );
+		$now     = time();
+		$primary = array();
+		$cooled  = array();
+		foreach ( self::get_gemini_models() as $m ) {
+			if ( isset( self::$gemini_model_cooldowns[ $m ] ) && self::$gemini_model_cooldowns[ $m ] > $now ) {
+				$cooled[] = $m;
+			} else {
+				unset( self::$gemini_model_cooldowns[ $m ] );
+				$primary[] = $m;
+			}
+		}
+		$models         = array_merge( $primary, $cooled );
+		$last_err       = new WP_Error( 'swa_gemini_err', 'Gemini API error' );
+		$quota_err      = null;
+		$model_statuses = array();
 
-		$resp = wp_remote_post(
-			$endpoint,
-			array(
-				'timeout' => 25,
-				'headers' => array( 'Content-Type' => 'application/json' ),
-				'body'    => wp_json_encode(
-					array(
-						'contents' => array(
-							array(
-								'parts' => array(
-									array( 'text' => $prompt ),
+		$build_error = static function ( WP_Error $base_err ) use ( &$model_statuses ): WP_Error {
+			$summary = ! empty( $model_statuses ) ? ' [' . implode( ', ', $model_statuses ) . ']' : '';
+			return new WP_Error(
+				$base_err->get_error_code(),
+				$base_err->get_error_message() . $summary,
+				array( 'model_statuses' => $model_statuses )
+			);
+		};
+
+		foreach ( $models as $idx => $model ) {
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent?key=' . rawurlencode( $api_key );
+
+			$resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 15,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode(
+						array(
+							'contents' => array(
+								array(
+									'parts' => array(
+										array( 'text' => $prompt ),
+									),
 								),
 							),
+							'tools'    => array(
+								array( 'google_search' => new stdClass() ),
+							),
+						)
+					),
+				)
+			);
+
+			if ( is_wp_error( $resp ) ) {
+				$model_statuses[] = "{$model}: WP_Error";
+				$last_err         = $resp;
+				if ( $idx < count( $models ) - 1 ) {
+					usleep( 500000 );
+				}
+				continue;
+			}
+
+			$code             = (int) wp_remote_retrieve_response_code( $resp );
+			$body             = json_decode( wp_remote_retrieve_body( $resp ), true );
+			if ( 200 !== $code ) {
+				$model_statuses[] = "{$model}: HTTP {$code}";
+				$msg              = ( is_array( $body ) && ! empty( $body['error']['message'] ) ) ? (string) $body['error']['message'] : "Gemini HTTP {$code}";
+				$is_quota         = ( 429 === $code ) || (bool) preg_match( '/quota|rate[\s-]?limit|exceeded/i', $msg );
+				$last_err         = new WP_Error( $is_quota ? 'swa_gemini_quota' : 'swa_gemini_err', $msg );
+				if ( $is_quota ) {
+					self::$gemini_model_cooldowns[ $model ] = time() + 60;
+					if ( ! $quota_err ) {
+						$quota_err = $last_err;
+					}
+				}
+				if ( in_array( $code, array( 401, 403 ), true ) || preg_match( '/api[\s_-]?key|permission|unauthorized|unauthenticated/i', $msg ) ) {
+					return $build_error( new WP_Error( 'swa_gemini_auth', $msg ) );
+				}
+				if ( in_array( $code, array( 400, 404, 429, 500, 502, 503, 504 ), true ) && $idx < count( $models ) - 1 ) {
+					usleep( 500000 );
+					continue;
+				}
+				return $build_error( $quota_err ?: $last_err );
+			}
+			if ( ! is_array( $body ) ) {
+				$model_statuses[] = "{$model}: HTTP {$code} (invalid JSON)";
+				$last_err         = new WP_Error( 'swa_gemini_err', 'Invalid JSON response from Gemini API' );
+				if ( $idx < count( $models ) - 1 ) {
+					usleep( 500000 );
+					continue;
+				}
+				return $build_error( $quota_err ?: $last_err );
+			}
+
+			$cand        = $body['candidates'][0] ?? array();
+			$text        = (string) ( $cand['content']['parts'][0]['text'] ?? '' );
+			$chunks      = $cand['groundingMetadata']['groundingChunks'] ?? array();
+			$web_queries = $cand['groundingMetadata']['webSearchQueries'] ?? array();
+			$citations   = array();
+
+			foreach ( $chunks as $ch ) {
+				if ( ! empty( $ch['web']['uri'] ) ) {
+					$raw_title = (string) ( $ch['web']['title'] ?? '' );
+					$uri_host  = (string) wp_parse_url( (string) $ch['web']['uri'], PHP_URL_HOST );
+					$domain    = ( '' !== $raw_title && false !== strpos( $raw_title, '.' ) && false === strpos( $raw_title, ' ' ) )
+						? strtolower( preg_replace( '/^www\./i', '', $raw_title ) )
+						: strtolower( preg_replace( '/^www\./i', '', $uri_host ) );
+					$citations[] = array(
+						'url'    => (string) $ch['web']['uri'],
+						'title'  => $raw_title,
+						'domain' => $domain,
+					);
+				}
+			}
+
+			return array(
+				'engine'             => 'Gemini (' . $model . ')',
+				'text'               => $text,
+				'citations'          => $citations,
+				'web_search_queries' => array_values( array_filter( array_map( 'strval', is_array( $web_queries ) ? $web_queries : array() ) ) ),
+			);
+		}
+
+		return $build_error( $quota_err ?: $last_err );
+	}
+
+	/**
+	 * Probe Gemini API key for both standard generateContent and Google Search Grounding.
+	 *
+	 * @return array{ok:bool,model:string,standard:array,grounding:array,summary:string}
+	 */
+	public static function diagnose_gemini_key( string $api_key, string $model = '' ): array {
+		$models = self::get_gemini_models();
+		$model  = '' !== $model ? $model : ( $models[0] ?? 'gemini-3.1-flash-lite' );
+
+		$probe = static function ( bool $with_grounding ) use ( $api_key, $model ): array {
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent?key=' . rawurlencode( $api_key );
+			$payload  = array(
+				'contents'         => array(
+					array(
+						'parts' => array(
+							array( 'text' => $with_grounding ? 'What is the current year?' : 'Reply with OK' ),
 						),
-						'tools'    => array(
-							array( 'google_search' => new stdClass() ),
-						),
-					)
+					),
 				),
-			)
-		);
+				'generationConfig' => array(
+					'maxOutputTokens' => $with_grounding ? 16 : 8,
+				),
+			);
+			if ( $with_grounding ) {
+				$payload['tools'] = array( array( 'google_search' => new stdClass() ) );
+			}
 
-		if ( is_wp_error( $resp ) ) {
-			return $resp;
-		}
+			$resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 15,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode( $payload ),
+				)
+			);
 
-		$code = (int) wp_remote_retrieve_response_code( $resp );
-		$body = json_decode( wp_remote_retrieve_body( $resp ), true );
-		if ( 200 !== $code ) {
-			$msg = $body['error']['message'] ?? "Gemini HTTP {$code}";
-			return new WP_Error( 'swa_gemini_err', $msg );
-		}
-
-		$cand      = $body['candidates'][0] ?? array();
-		$text      = (string) ( $cand['content']['parts'][0]['text'] ?? '' );
-		$chunks    = $cand['groundingMetadata']['groundingChunks'] ?? array();
-		$citations = array();
-
-		foreach ( $chunks as $ch ) {
-			if ( ! empty( $ch['web']['uri'] ) ) {
-				$citations[] = array(
-					'url'    => (string) $ch['web']['uri'],
-					'title'  => (string) ( $ch['web']['title'] ?? '' ),
-					'domain' => (string) ( $ch['web']['title'] ?? wp_parse_url( (string) $ch['web']['uri'], PHP_URL_HOST ) ),
+			if ( is_wp_error( $resp ) ) {
+				return array(
+					'ok'      => false,
+					'code'    => 0,
+					'message' => $resp->get_error_message(),
 				);
 			}
+
+			$code = (int) wp_remote_retrieve_response_code( $resp );
+			$body = json_decode( (string) wp_remote_retrieve_body( $resp ), true );
+			if ( 200 === $code ) {
+				return array(
+					'ok'      => true,
+					'code'    => 200,
+					'message' => 'OK',
+				);
+			}
+
+			$msg = ( is_array( $body ) && ! empty( $body['error']['message'] ) )
+				? (string) $body['error']['message']
+				: "HTTP {$code}";
+
+			return array(
+				'ok'      => false,
+				'code'    => $code,
+				'message' => $msg,
+			);
+		};
+
+		$standard  = $probe( false );
+		$grounding = $probe( true );
+		$ok        = $standard['ok'] && $grounding['ok'];
+
+		if ( $ok ) {
+			$summary = sprintf(
+				'Gemini Key hợp lệ (%s). Standard generateContent: HTTP 200 OK | Google Search Grounding: HTTP 200 OK (Sẵn sàng chạy GEO Phase 2).',
+				$model
+			);
+		} elseif ( $standard['ok'] && ! $grounding['ok'] ) {
+			$is_free_tier_grounding = ( 429 === $grounding['code'] )
+				|| (bool) preg_match( '/limit:\s*0|quota|rate[\s-]?limit|exceeded/i', $grounding['message'] );
+			if ( $is_free_tier_grounding ) {
+				$summary = sprintf(
+					'Key hợp lệ (%s - Standard: HTTP 200 OK), NHƯNG Google Search Grounding bị tắt ở Free Tier (HTTP %d, limit: 0). Vui lòng bật Billing trên Google AI Studio (5.000 lượt grounded search miễn phí/tháng) hoặc dùng Perplexity API Key.',
+					$model,
+					$grounding['code']
+				);
+			} else {
+				$summary = sprintf(
+					'Key hợp lệ (%s - Standard: HTTP 200 OK), nhưng Google Search Grounding lỗi (HTTP %d): %s',
+					$model,
+					$grounding['code'],
+					$grounding['message']
+				);
+			}
+		} else {
+			$summary = sprintf(
+				'Standard generateContent lỗi (%s - HTTP %d): %s | Google Search Grounding: HTTP %d',
+				$model,
+				$standard['code'],
+				$standard['message'],
+				$grounding['code']
+			);
 		}
 
 		return array(
-			'engine'    => 'Gemini (Search Grounded)',
-			'text'      => $text,
-			'citations' => $citations,
+			'ok'        => $ok,
+			'model'     => $model,
+			'standard'  => $standard,
+			'grounding' => $grounding,
+			'summary'   => $summary,
 		);
 	}
 
@@ -751,43 +1213,71 @@ class SWA_GEO {
 			. "  \"faq_schema_json\": \"Complete <script type=\\\"application/ld+json\\\">...</script> FAQPage schema\"\n"
 			. '}';
 
-		$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
-		$api_resp = wp_remote_post(
-			$endpoint,
-			array(
-				'timeout' => 30,
-				'headers' => array( 'Content-Type' => 'application/json' ),
-				'body'    => wp_json_encode(
-					array(
-						'contents'         => array(
-							array(
-								'parts' => array(
-									array( 'text' => $prompt ),
+		$models   = self::get_gemini_models();
+		$last_err = new WP_Error( 'swa_gemini_opt_err', 'Gemini API error' );
+		$parsed   = null;
+
+		foreach ( $models as $idx => $model ) {
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent?key=' . rawurlencode( $gemini_key );
+			$api_resp = wp_remote_post(
+				$endpoint,
+				array(
+					'timeout' => 30,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					'body'    => wp_json_encode(
+						array(
+							'contents'         => array(
+								array(
+									'parts' => array(
+										array( 'text' => $prompt ),
+									),
 								),
 							),
-						),
-						'generationConfig' => array(
-							'responseMimeType' => 'application/json',
-						),
-					)
-				),
-			)
-		);
+							'generationConfig' => array(
+								'responseMimeType' => 'application/json',
+							),
+						)
+					),
+				)
+			);
 
-		if ( is_wp_error( $api_resp ) ) {
-			return $api_resp;
+			if ( is_wp_error( $api_resp ) ) {
+				$last_err = $api_resp;
+				if ( $idx < count( $models ) - 1 ) {
+					usleep( 500000 );
+				}
+				continue;
+			}
+
+			$code = (int) wp_remote_retrieve_response_code( $api_resp );
+			$body = json_decode( wp_remote_retrieve_body( $api_resp ), true );
+			if ( 200 !== $code ) {
+				$msg      = $body['error']['message'] ?? "Gemini HTTP {$code}";
+				$last_err = new WP_Error( 'swa_gemini_opt_err', $msg );
+				if ( in_array( $code, array( 401, 403 ), true ) || preg_match( '/api[\s_-]?key|permission|unauthorized|unauthenticated/i', (string) $msg ) ) {
+					return $last_err;
+				}
+				if ( in_array( $code, array( 400, 404, 429, 500, 502, 503, 504 ), true ) && $idx < count( $models ) - 1 ) {
+					usleep( 500000 );
+					continue;
+				}
+				return $last_err;
+			}
+
+			$raw_text = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
+			$cand     = json_decode( $raw_text, true );
+			if ( is_array( $cand ) && ! empty( $cand['direct_answer'] ) ) {
+				$parsed = $cand;
+				break;
+			}
+			$last_err = new WP_Error( 'swa_gemini_parse_err', __( 'AI trả về định dạng chưa hợp lệ, vui lòng thử lại.', 'seo-web-analytics' ) );
+			if ( $idx < count( $models ) - 1 ) {
+				usleep( 500000 );
+			}
 		}
 
-		$code = (int) wp_remote_retrieve_response_code( $api_resp );
-		$body = json_decode( wp_remote_retrieve_body( $api_resp ), true );
-		if ( 200 !== $code ) {
-			return new WP_Error( 'swa_gemini_opt_err', $body['error']['message'] ?? "Gemini HTTP {$code}" );
-		}
-
-		$raw_text = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
-		$parsed   = json_decode( $raw_text, true );
 		if ( ! is_array( $parsed ) || empty( $parsed['direct_answer'] ) ) {
-			return new WP_Error( 'swa_gemini_parse_err', __( 'AI trả về định dạng chưa hợp lệ, vui lòng thử lại.', 'seo-web-analytics' ) );
+			return $last_err;
 		}
 
 		$parsed['url']          = $url;

@@ -43,7 +43,7 @@ class SWA_GSC_Client {
 		$response = wp_remote_post(
 			$endpoint,
 			array(
-				'timeout' => 30,
+				'timeout' => 20,
 				'headers' => array(
 					'Authorization' => 'Bearer ' . $access_token,
 					'Content-Type'  => 'application/json',

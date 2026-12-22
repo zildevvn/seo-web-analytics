@@ -895,4 +895,251 @@
 	color: var(--swa-slate-900);
 }
 
+/* Tab 02 GEO Sub-tab: AI Trigger Signals & Rank Delta */
+.swa-geo-kw-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.swa-geo-ai-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: #ecfeff;
+	border: 1px solid #a5f3fc;
+	color: #0e7490;
+	font-size: 10.5px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.swa-geo-kw-url {
+	margin-top: 3px;
+	font-family: var(--swa-font-mono);
+	font-size: 11px;
+}
+
+.swa-geo-kw-url a {
+	color: var(--swa-color-muted-fg);
+	text-decoration: none;
+	word-break: break-all;
+}
+
+.swa-geo-kw-url a:hover {
+	color: var(--swa-color-primary);
+	text-decoration: underline;
+}
+
+.swa-geo-signal-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+
+.swa-geo-signal-chip {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 6px;
+	border: 1px solid #cbd5e1;
+	background: #f8fafc;
+	color: #334155;
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.swa-geo-signal-chip--aio {
+	background: #fef3c7;
+	border-color: #fcd34d;
+	color: #92400e;
+}
+
+.swa-geo-signal-chip--commercial {
+	background: #e0f2fe;
+	border-color: #bae6fd;
+	color: #0369a1;
+}
+
+.swa-geo-signal-chip--planning {
+	background: #ecfdf5;
+	border-color: #a7f3d0;
+	color: #047857;
+}
+
+.swa-geo-signal-chip--fact {
+	background: #eef2ff;
+	border-color: #c7d2fe;
+	color: #3730a3;
+}
+
+.swa-geo-signal-chip--question {
+	background: #f5f3ff;
+	border-color: #ddd6fe;
+	color: #5b21b6;
+}
+
+.swa-geo-signal-chip--longtail {
+	background: #f1f5f9;
+	border-color: #cbd5e1;
+	color: #475569;
+}
+
+.swa-geo-rank-delta {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-family: var(--swa-font-mono);
+	font-size: 11px;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.swa-geo-rank-delta.is-up {
+	background: #dcfce7;
+	color: #166534;
+}
+
+.swa-geo-rank-delta.is-down {
+	background: #fee2e2;
+	color: #991b1b;
+}
+
+.swa-geo-rank-delta.is-flat {
+	background: #f1f5f9;
+	color: #64748b;
+}
+
+.swa-geo-verify-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 12px 14px;
+	margin-bottom: 12px;
+	background: #f0fdf4;
+	border: 1px solid #bbf7d0;
+	border-radius: 8px;
+}
+
+.swa-geo-verify-bar__info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-width: 680px;
+}
+
+.swa-geo-verify-bar__info strong {
+	font-size: 13px;
+	color: #14532d;
+}
+
+.swa-geo-verify-bar__info span {
+	font-size: 12px;
+	color: #166534;
+	line-height: 1.4;
+}
+
+.swa-geo-verify-bar__actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.swa-geo-verify-progress {
+	margin: 0 0 12px;
+	padding: 8px 12px;
+	background: #eff6ff;
+	border: 1px solid #bfdbfe;
+	border-radius: 6px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #1e40af;
+}
+
+.swa-geo-ai-badge.is-cited {
+	background: #dcfce7;
+	border-color: #86efac;
+	color: #166534;
+}
+
+.swa-geo-ai-badge.is-mentioned {
+	background: #dbeafe;
+	border-color: #93c5fd;
+	color: #1e40af;
+}
+
+.swa-geo-ai-badge.is-aio {
+	background: #f3e8ff;
+	border-color: #d8b4fe;
+	color: #6b21a8;
+}
+
+.swa-geo-ai-badge.is-none {
+	background: #f1f5f9;
+	border-color: #cbd5e1;
+	color: #475569;
+}
+
+.swa-geo-ai-badge.is-unverified {
+	background: #fffbeb;
+	border-color: #fde68a;
+	color: #92400e;
+}
+
+.swa-geo-cit-domains {
+	margin-top: 5px;
+	font-size: 11px;
+	color: #334155;
+	line-height: 1.4;
+}
+
+.swa-geo-cit-domains code {
+	background: #f1f5f9;
+	padding: 1px 4px;
+	border-radius: 4px;
+	font-size: 10.5px;
+}
+
+.swa-geo-verify-meta {
+	margin-top: 4px;
+	font-size: 11px;
+	color: var(--swa-color-muted-fg);
+}
+
+.swa-verify-single-geo-btn {
+	background: none;
+	border: 1px solid #cbd5e1;
+	border-radius: 4px;
+	padding: 1px 7px;
+	font-size: 11px;
+	font-weight: 600;
+	color: #0f766e;
+	cursor: pointer;
+}
+
+.swa-verify-single-geo-btn:hover:not(:disabled) {
+	background: #f0fdfa;
+	border-color: #0f766e;
+}
+
+.swa-verify-single-geo-btn.is-recheck {
+	border-color: transparent;
+	padding: 0 2px;
+	color: #64748b;
+	text-decoration: underline;
+}
+
+.swa-verify-single-geo-btn:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+
+
 

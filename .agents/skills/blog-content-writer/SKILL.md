@@ -18,6 +18,7 @@ Trước khi viết, đảm bảo bài viết đạt cả 3 tiêu chí Helpful C
 - **H1**: Duy nhất 1 `<h1>`, chứa Focus Keyword tự nhiên, cùng intent nhưng **không trùng nguyên văn** với Meta Title.
 - **Slug**: Chữ thường, ngắn gọn, nối bằng `-`, chứa Focus Keyword, bỏ stop word thừa (VD: `hoi-an-cooking-class`).
 - **Giọng văn**: Tự nhiên, chân thật, giàu kinh nghiệm (`visitors often`, `most travelers find`), thay đổi nhịp điệu câu, giải quyết đúng băn khoăn khách quốc tế (thanh toán VND, thời tiết, giờ mở cửa, di chuyển).
+- **Bôi đậm Focus Keyword bằng `<b>...</b>` (áp dụng cho mọi loại blog)**: Khi Từ khóa chính (Focus Keyword) xuất hiện trong nội dung đoạn văn (`<p>`, `<li>`) của Mở bài, Thân bài hoặc Kết bài, phải bọc bằng thẻ `<b>...</b>` (không bọc trong thẻ Heading `<h1>`–`<h4>` hoặc thẻ link `<a>`).
 
 ## 3. Cụm Từ Cấm, Định Dạng & Quy Tắc Sinh Thái
 - **Cụm từ cấm**: `"In today's fast-paced world"`, `"Look no further"`, `"Whether you're a seasoned traveler"`, `"Have you ever wondered"`, `"If you are dreaming..."`, `"In this guide, we will explore..."`, `"In this comprehensive guide..."`, `"Delve into"`, `"In conclusion"`, `"scientifically known as"` (thay bằng `"locally known in Vietnamese as [Name]"`).
@@ -37,9 +38,10 @@ Trước khi viết, đảm bảo bài viết đạt cả 3 tiêu chí Helpful C
   7. **Cấm dấu `—` / `–`**: Dùng dấu phẩy, ngoặc đơn hoặc `-`.
 
 ## 4. Tối Ưu GEO & Độ Phủ Chủ Đề (Đã Chắt Lọc Theo `claude-seo`)
+- **Introduction / Overview chuẩn AI Overview (áp dụng mọi loại blog)**: Đoạn `overview_html` (đúng 3 câu, `~40–65` từ) **bắt buộc đi thẳng vào vấn đề và mở trực tiếp bằng Focus Keyword ngay câu đầu tiên**, trả lời ngay lập tức Search Intent chính của khách (không rào đón bối cảnh, không câu dẫn chung chung kiểu `"If you're planning..."` hay `"Welcome to..."`) để Google AI Overviews, ChatGPT, Perplexity trích dẫn trực tiếp.
 - **GEO Citability (không chunking máy móc)**: Tập trung đặt khối trả lời trực diện, rõ ràng (`40–65` từ) ở Overview và các `<h2>` trọng tâm / dạng câu hỏi (đặc biệt trong 30% đầu bài) để AI Overviews, ChatGPT, Perplexity dễ trích dẫn; không ép mọi `<h2>` đều theo một khuôn cứng.
 - **Độ dài tham khảo (`Topical Coverage Floor`)**: Ngưỡng tham khảo `1,300–1,500+` từ cho bài chuyên sâu (tối đa `3,000` từ). Nếu chủ đề gọn và ít dữ liệu thực tế (VD: Ticket Price đơn giản), giữ `800–1,200` từ súc tích thay vì độn chữ.
-- **Từ khóa tự nhiên (BỎ ép mật độ `%` cứng)**: Đặt Focus Keyword tự nhiên trong Title, H1, câu đầu Overview, 1–2 `<h2>` và FAQ; phần thân dùng **biến thể ngữ nghĩa & entity liên quan**, tránh lặp từ khóa máy móc gây Keyword Stuffing.
+- **Từ khóa tự nhiên (BỎ ép mật độ `%` cứng)**: Đặt Focus Keyword tự nhiên trong Title, H1, câu đầu Overview (ngay vế mở đầu), 1–2 `<h2>` và FAQ; phần thân dùng **biến thể ngữ nghĩa & entity liên quan**, tránh lặp từ khóa máy móc gây Keyword Stuffing.
 
 ## 5. Bảng Biểu, Liên Kết & Ảnh
 - **Bảng (`<!-- wp:table -->`)**: Đặt ở các `<h2>` thuộc nhóm Logistics, Pricing hoặc Comparison khi có dữ liệu thực tế. Chỉ dùng cột `USD` khi có dữ liệu giá từ brief/nguồn; nếu không có giá thì dùng bảng so sánh định tính (Khu vực / Phù hợp với / Điểm nổi bật / Cách đi).
@@ -51,3 +53,10 @@ Trước khi viết, đảm bảo bài viết đạt cả 3 tiêu chí Helpful C
 - **Không bịa dữ liệu**: Giá, giờ mở cửa, địa chỉ, khoảng cách, lịch lễ hội, số liệu khí hậu chỉ lấy từ brief hoặc nguồn chính thức; thiếu thì ghi `"cần xác nhận"`, kèm **mốc cập nhật (tháng/năm)** cho thông tin dễ thay đổi.
 - **Không gán nhãn tuyệt đối thiếu nguồn**: Không tự viết `"largest"`, `"oldest"`, `"best"`, điểm đánh giá hay lượng khách nếu không có nguồn.
 - **Đồng nhất 100% (`fact_contradictions = 0`)**: Giá, giờ, ngày lễ, tên địa điểm phải khớp nhau giữa Overview, Quick Facts, bảng, thân bài, FAQ và Conclusion.
+
+## 7. Chuẩn Chiều Sâu Cho Từng `<h3>` (Chống Viết Sơ Sài 1 Câu)
+- **Độ dài tối thiểu mỗi `<h3>`**: `90–140` từ (2–3 đoạn ngắn hoặc 1 đoạn bối cảnh + 2–3 gạch đầu dòng thực chiến); tuyệt đối không viết 1 câu liệt kê chung chung.
+- **3 lớp thông tin bắt buộc trong mỗi điểm dừng / phương tiện / tuyến đường**:
+  1. **Tình huống thực tế khi tới nơi**: điểm đỗ/đón trả xe, địa hình (dốc/bậc thang/thang máy), cách xử lý hành lý cùng tài xế, thời điểm ánh sáng/sương mù/nắng gắt.
+  2. **Kinh nghiệm bản địa & đánh đổi (`Information Gain`)**: thời lượng dừng hợp lý (`30–45 phút` vs `90 phút`), hợp với nhóm khách nào, và **khi nào nên bỏ qua** (ví dụ sát giờ bay/tàu hoặc mưa lớn).
+  3. **Chi tiết cụ thể tạo chiều sâu**: tránh mô tả sáo rỗng dễ trùng lặp, không bịa chuyện ngôi thứ nhất (`"I/we"`) hay giá/giờ chưa kiểm chứng.

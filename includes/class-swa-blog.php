@@ -50,13 +50,6 @@ class SWA_Blog {
 		$length      = sanitize_text_field( (string) ( $options['length'] ?? 'medium' ) );
 		$extra_notes = sanitize_textarea_field( (string) ( $options['extra_notes'] ?? '' ) );
 
-		$word_target = '1300-1600 words';
-		if ( 'short' === $length ) {
-			$word_target = '750-950 words';
-		} elseif ( 'long' === $length ) {
-			$word_target = '1900-2300 words';
-		}
-
 		$lang_label      = 'English';
 		$curr_year       = gmdate( 'Y' );
 		$curr_month_year = gmdate( 'F Y' );
@@ -83,8 +76,21 @@ class SWA_Blog {
 			? "REAL INTERNAL URLS ON THIS WEBSITE (pick 2-4 relevant URLs to link naturally inside the article; NEVER invent fake URLs):\n- " . implode( "\n- ", $internal_links_ctx )
 			: 'Do NOT invent fake internal URLs.';
 
-		// STEP 1: Deterministic blog_type classification (per SEO-Content-blog.md 7.0) + Live SERP & Search Intent Analysis.
-		$detected_type = self::classify_blog_type( $focus_keyword, $extra_notes );
+		// STEP 1: Use explicitly selected blog_type if provided, otherwise run deterministic classification + Live SERP & Search Intent Analysis.
+		$allowed_types = array( 'destination_guide', 'ticket_price', 'food_guide', 'event_guide', 'weather_guide', 'activities_guide', 'cruise_port_guide', 'transportation_guide' );
+		$forced_type   = sanitize_key( (string) ( $options['blog_type'] ?? '' ) );
+		$detected_type = ( '' !== $forced_type && in_array( $forced_type, $allowed_types, true ) )
+			? $forced_type
+			: self::classify_blog_type( $focus_keyword, $extra_notes );
+
+		$is_deep_multi_h3 = in_array( $detected_type, array( 'transportation_guide', 'cruise_port_guide', 'activities_guide' ), true );
+		$word_target      = $is_deep_multi_h3 ? '1800-2400 words' : '1300-1600 words';
+		if ( 'short' === $length ) {
+			$word_target = $is_deep_multi_h3 ? '1000-1300 words' : '750-950 words';
+		} elseif ( 'long' === $length ) {
+			$word_target = $is_deep_multi_h3 ? '2400-3000 words' : '1900-2300 words';
+		}
+
 		$raw_brief     = self::analyze_serp_and_brief(
 			$focus_keyword,
 			$brand_name,
@@ -132,6 +138,7 @@ class SWA_Blog {
 
 			$brief_ctx = "PRE-WRITING SEO BRIEF & WINNING OUTLINE (FOLLOW THIS STRICTLY SO THE ARTICLE IS COHESIVE):\n"
 				. '- Detected Blog Type: ' . ( $brief['blog_type'] ?? $detected_type ) . "\n"
+				. ( ! empty( $brief['overview_direct_answer'] ) ? '- AI-Overview Direct Answer Target (use as foundation for overview_html): ' . $brief['overview_direct_answer'] . "\n" : '' )
 				. '- Quick Facts Required Keys (5 items): ' . implode( ', ', (array) ( $brief['quick_facts_keys'] ?? array() ) ) . "\n"
 				. ( ! empty( $brief['h1_suggestion'] ) ? '- Suggested H1: ' . $brief['h1_suggestion'] . "\n" : '' )
 				. ( ! empty( $brief['slug_suggestion'] ) ? '- Suggested Slug: ' . $brief['slug_suggestion'] . "\n" : '' )
@@ -151,6 +158,15 @@ class SWA_Blog {
 				. implode( "\n  ", $outline_lines ) . "\n\n";
 		}
 
+		$is_transport_guide = 'transportation_guide' === ( $brief['blog_type'] ?? $detected_type );
+		$transport_rules    = $is_transport_guide
+			? "\nTRANSPORTATION GUIDE QUALITY & GEO RULES (from lib/claude-seo & lib/.agents/skills):\n"
+			. "- Self-contained 40-65 word GEO answer block at the start of H2 Sections 1, 2, and 3 (distance, travel time, operating modes, cost unit/scope).\n"
+			. "- Follow every Comparison Table (Section 2 & Section 3) with a concise 1-2 sentence `Bottom line:` verdict and include `as of {$curr_month_year}` on fares/schedules.\n"
+			. "- ZERO fact contradictions or scope drift (`fact_contradictions = 0`): distance, pure transit vs door-to-door time, per-person vs per-vehicle cost, and operating modes MUST match 100% across Quick Facts, Overview, Tables, Body, Itineraries, FAQ, and Conclusion.\n"
+			. "- Ground E-E-A-T in real operational details (pickup/drop-off points, luggage limits, transfer legs, terrain/weather) without fabricating first-person anecdotes; link 2-4 real site URLs (destination guides, private transfers, or en-route stops/tours) using descriptive anchor text.\n"
+			: '';
+
 		// STEP 2: Write the complete 8-part blog article strictly following the Brief & Outline.
 		$prompt = "You are a senior SEO Content Strategist & Copywriter.\n"
 			. "Write a cohesive, publish-ready, high-converting blog post in English targeting international travelers visiting Vietnam.\n\n"
@@ -165,13 +181,15 @@ class SWA_Blog {
 			. "STRICT SEO & 8-PART BLOG STRUCTURE RULES:\n"
 			. "1. `seo_title` MUST be 50-60 characters, Title Case, Focus Keyword in the first half, max 1 separator (`:` or `-`), use `and` instead of `&`, NO `—` or `–`, NO emojis/quotes, NO specific prices, only include year ({$curr_year}) for ticket_price or year-sensitive guides, and NOT identical to `title` (H1).\n"
 			. "2. `meta_description` MUST be 120-155 characters (1-2 concise sentences), include Focus Keyword naturally once, active voice, NO quotes, NO unverified superlatives (`best`, `cheapest`, `#1`, `must-visit`, `ultimate` unless in Focus Keyword), MUST NOT open by repeating `seo_title` verbatim, and MUST NOT end with stock CTAs like 'Try it free now' or 'Learn more now'.\n"
-			. "3. Put Focus Keyword naturally in `title` (H1), `slug`, `overview_html`, and 1-2 `<h2>` headings; use secondary & semantic keywords naturally across the rest (NO forced keyword stuffing).\n"
-			. "4. `overview_html`: MUST be a single `<p>...</p>` of EXACTLY 3 concise sentences going straight to the point, tightly aligned with the Focus Keyword and directly using key facts from EXTRA BRIEF / NOTES and Verified Facts.\n"
+			. "3. Put Focus Keyword naturally in `title` (H1), `slug`, the VERY FIRST SENTENCE of `overview_html`, and 1-2 `<h2>` headings; use secondary & semantic keywords naturally across the rest (NO forced keyword stuffing). Whenever the exact Focus Keyword appears in body paragraphs (`<p>` or `<li>` inside `overview_html`, `main_sections_html`, or `conclusion_html`), wrap it in `<b>...</b>` tags (do NOT wrap inside `<h2>`/`<h3>`/`<h4>` headings or `<a>` links).\n"
+			. "4. `overview_html` (CRITICAL FOR AI OVERVIEW & SEARCH INTENT — ALL BLOG TYPES): MUST be a single `<p>...</p>` of EXACTLY 3 concise sentences (~40-65 words total) that goes straight to the point with ZERO generic throat-clearing or fluff. Sentence 1 MUST open directly on the Focus Keyword (place it in the opening clause/first words) and immediately deliver the direct, self-contained answer to the reader's primary Search Intent (core definition, verdict, price, route, or timing). Sentence 2 MUST provide the key concrete facts from EXTRA BRIEF / NOTES and Verified Facts (location, distance, duration, cost, or main options). Sentence 3 MUST give actionable traveler guidance or decision criteria (who it suits, best timing/choice, or essential practical tip). If the brief's `overview_direct_answer` does not open directly on `{$focus_keyword}`, rewrite it so it does. FORBIDDEN in `overview_html`: scene-setting openers ('In today's...', 'Have you ever...', 'If you are planning...', 'Whether you are...', 'Welcome to...', 'Vietnam is known for...', 'When visiting...', 'Are you looking for...').\n"
 			. "5. `quick_facts`: Array of 5 short factual bullet strings matching the Quick Facts Required Keys above (e.g. `Location: ...`, `Best time to go: ...`).\n"
-			. "6. `main_sections_html`: Main body following the Winning Outline above with numbered `<h2>` headings (`<h2>1. ...</h2>`, `<h2>2. ...</h2>`, etc.), a 40-65 word direct GEO summary answer at the start of key `<h2>` sections, smooth transitions between sections, short mobile-friendly `<p>` (3-4 lines), `<h3>`, `<ul><li>`, at least 1 `<table>` for Logistics/Pricing/Comparison where helpful (for Destination Guide, place a Logistics table in Section 2), and 2-4 real internal links. Do NOT include `<h1>`, Quick Facts, FAQ, or Conclusion inside `main_sections_html`.\n"
+			. "6. `main_sections_html`: Main body following the Winning Outline above with numbered `<h2>` headings (`<h2>1. ...</h2>`, `<h2>2. ...</h2>`, etc.) and hierarchically numbered `<h3>` subheadings inside each section N (`<h3>N.1 ...</h3>`, `<h3>N.2 ...</h3>`, e.g., inside `<h2>2. ...</h2>` use `<h3>2.1 ...</h3>`, `<h3>2.2 ...</h3>`). CRITICAL HEADING RULE: Only use `<h3>` when an `<h2>` section has 2 or more sub-topics; if an `<h2>` section has only 1 sub-topic, merge that content directly under the `<h2>` and NEVER output a lone `<h3>N.1`! Include a 40-65 word direct GEO summary answer at the start of key `<h2>` sections, smooth transitions between sections, short mobile-friendly `<p>` (3-4 lines), `<ul><li>`, at least 1 `<table>` for Logistics/Pricing/Comparison where helpful (for Destination Guide, place a Logistics table in Section 2), and 2-4 real internal links. Do NOT include `<h1>`, Quick Facts, FAQ, or Conclusion inside `main_sections_html`.\n"
+			. "6b. H3 DEPTH & PRACTICAL STORYTELLING (NO 1-SENTENCE STUBS): Every `<h3>` subsection MUST be 90-140 words (2-3 focused paragraphs, or 1 concise narrative paragraph + 2-3 concrete bullet tips). NEVER write generic 1-sentence descriptions like 'offers a perfect spot to stretch your legs'. For every stop, route, or transport mode, include: (i) real situational context on arrival (exact drop-off/parking logistics, terrain/stairs/elevator access, luggage handling with the driver, morning mist vs midday glare); (ii) expert local insight & trade-offs (realistic stop duration, best timing, who it suits, and WHEN TO SKIP IT if tight on time or in bad weather); (iii) vivid, grounded sensory details without fabricating first-person stories ('I/we') or unverified prices.\n"
 			. "7. ANTI-AI WRITING RULES (Wikipedia WP:AISIGNS): Write like a grounded human travel editor. STRICTLY FORBIDDEN: (a) inflated symbolism ('stands as a testament', 'pivotal moment', 'rich cultural heritage', 'enduring legacy', 'beacon of', 'plays a vital role'); (b) AI buzzwords ('delve', 'intricate', 'tapestry', 'underscore', 'landscape', 'foster', 'enhance', 'crucial', 'vibrant', 'bustling', 'nestled', 'embark', 'unveil'); (c) trailing '-ing' participial tack-ons ('...thereby highlighting...', '...ensuring an unforgettable experience'); (d) negative parallelisms ('It's not just X; it's Y', 'not merely'); (e) mechanical Rule-of-Three adjective triplets; (f) clichés ('In today's fast-paced world', 'Look no further', 'In conclusion') and `—`/`–` (always use `-`). Vary paragraph lengths naturally, follow eco-friendly rules (never suggest fish feeding or touching/standing on coral), and never fabricate first-person anecdotes ('I tried', 'we visited') or unverified prices/hours.\n"
-			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts.\n"
-			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section.\n"
+			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts" . ( $is_transport_guide ? ' (concise direct answers that do NOT repeat main sections verbatim)' : '' ) . ".\n"
+			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section" . ( 'cruise_port_guide' === ( $brief['blog_type'] ?? $detected_type ) ? " (summarize main destinations/excursions, reinforce choosing itinerary by port time & return-to-ship buffer, and include a relevant CTA to explore available shore excursions or private tours)" : ( $is_transport_guide ? " (summarize main transportation options, recommend best choice by budget/comfort/convenience/sightseeing, reinforce route/transfer/time tips, include a relevant CTA for verified transport/private car/sightseeing transfers, and introduce NO new unverified facts)" : '' ) ) . ".\n"
+			. $transport_rules
 			. "10. Output ONLY valid JSON with these exact keys:\n"
 			. "{\n"
 			. "  \"title\": \"Article H1 title\",\n"
@@ -179,7 +197,7 @@ class SWA_Blog {
 			. "  \"meta_description\": \"Meta description 120-155 chars\",\n"
 			. "  \"slug\": \"url-friendly-slug\",\n"
 			. "  \"excerpt\": \"2-sentence post excerpt\",\n"
-			. "  \"overview_html\": \"<p>3 direct sentences...</p>\",\n"
+			. "  \"overview_html\": \"<p>Focus Keyword + direct AI-Overview answer in 3 concise sentences...</p>\",\n"
 			. "  \"quick_facts\": [\"Fact 1\", \"Fact 2\", \"Fact 3\", \"Fact 4\", \"Fact 5\"],\n"
 			. "  \"main_sections_html\": \"<h2>1. ...</h2><p>...</p>...\",\n"
 			. "  \"faq_items\": [{\"question\": \"...?\", \"answer\": \"...\"}],\n"
@@ -198,7 +216,11 @@ class SWA_Blog {
 			return new WP_Error( 'swa_gemini_parse', 'Gemini trả về dữ liệu không hợp lệ. Vui lòng thử lại.' );
 		}
 
-		$assembled_html = self::assemble_gutenberg_content( $parsed );
+		if ( '' === trim( wp_strip_all_tags( (string) ( $parsed['overview_html'] ?? '' ) ) ) && ! empty( $brief['overview_direct_answer'] ) ) {
+			$parsed['overview_html'] = '<p>' . esc_html( $brief['overview_direct_answer'] ) . '</p>';
+		}
+
+		$assembled_html = self::assemble_gutenberg_content( $parsed, $focus_keyword );
 
 		return array(
 			'focus_keyword'    => $focus_keyword,
@@ -227,7 +249,9 @@ class SWA_Blog {
 					'food_guide'        => array( 'food_guide', 'food guide', 'ẩm thực', 'món ăn' ),
 					'activities_guide'  => array( 'activities_guide', 'activities guide', 'hoạt động', 'lịch trình' ),
 					'weather_guide'     => array( 'weather_guide', 'weather guide', 'thời tiết', 'mùa đi' ),
-					'destination_guide' => array( 'destination_guide', 'destination guide', 'hướng dẫn điểm đến', 'điểm đến' ),
+					'cruise_port_guide'    => array( 'cruise_port_guide', 'cruise port guide', 'shore excursions', 'cruise port' ),
+					'transportation_guide' => array( 'transportation_guide', 'transportation guide', 'travel transportation', 'di chuyển', 'xe riêng', 'limousine', 'transfer', 'route' ),
+					'destination_guide'    => array( 'destination_guide', 'destination guide', 'hướng dẫn điểm đến', 'điểm đến' ),
 				);
 				foreach ( $map as $type => $aliases ) {
 					foreach ( $aliases as $alias ) {
@@ -239,16 +263,30 @@ class SWA_Blog {
 			}
 		}
 
-		$kw = ' ' . mb_strtolower( trim( $focus_keyword ) ) . ' ';
+		$kw                  = ' ' . mb_strtolower( trim( $focus_keyword ) ) . ' ';
+		$is_transport_intent = (bool) preg_match( '/\b(how\s+to\s+get\s+from|getting\s+from|by\s+(?:private\s+)?(?:car|taxi|bus|limousine|sleeper\s+bus|train|motorbike|easy\s+rider|ferry|speedboat|minivan)|(?:private\s+car|shuttle\s+bus|sleeper\s+bus|taxi|airport\s+transfer|ferry|speedboat|train|bus|limousine|minivan|transfer)\s+(?:from|tickets?|price|cost|fare)|(?:bus|train|ferry|speedboat|shuttle)\s+tickets?|airport\s+transfer)\b/u', $kw )
+			|| (bool) preg_match( '/\bfrom\s+[\p{L}\p{N}\s\-\']+\s+to\s+[\p{L}\p{N}\s\-\']+/u', $kw )
+			|| (bool) preg_match( '/\b[\p{L}\p{N}\-\']+(?:\s+[\p{L}\p{N}\-\']+){0,3}\s+to\s+[\p{L}\p{N}\-\']+(?:\s+[\p{L}\p{N}\-\']+){0,3}\s+(?:private\s+car|car|taxi|bus|limousine|sleeper\s+bus|shuttle\s+bus|train|motorbike|easy\s+rider|ferry|speedboat|minivan|transfer)\b/u', $kw )
+			|| str_contains( $kw, 'cách đi từ' )
+			|| str_contains( $kw, 'xe từ' );
 
-		// 1. Ticket Price.
-		if ( preg_match( '/\b(tickets?|ticket\s+price|entrance\s+fee|entry\s+fee|admission|(?:buy|book)\s+tickets?)\b/u', $kw )
-			|| str_contains( $kw, 'giá vé' )
+		// 0. Cruise Port Guide & Shore Excursions.
+		if ( preg_match( '/\b(cruise\s+port|shore\s+excursions?|cruise\s+ship|cruise\s+terminal|port\s+of\s+call)\b/u', $kw )
+			|| str_contains( $kw, 'cảng tàu biển' )
 		) {
+			return 'cruise_port_guide';
+		}
+
+		// 1. Ticket Price (do not hijack transportation/route ticket or fare queries).
+		if ( ! $is_transport_intent && (
+			preg_match( '/\b(tickets?|ticket\s+price|entrance\s+fee|entry\s+fee|admission|(?:buy|book)\s+tickets?)\b/u', $kw )
+			|| str_contains( $kw, 'giá vé' )
+		) ) {
 			return 'ticket_price';
 		}
-		if ( preg_match( '/\b(price|cost|how\s+much)\b/u', $kw )
-			&& ! preg_match( '/\b(food|dish|pho|banh\s*mi|bun\s*bo|cao\s*lau|restaurant|tour|tours|car|motorbike|hotel|stay|travel|trip)\b/u', $kw )
+		if ( ! $is_transport_intent
+			&& preg_match( '/\b(price|cost|how\s+much)\b/u', $kw )
+			&& ! preg_match( '/\b(food|dish|pho|banh\s*mi|bun\s*bo|cao\s*lau|restaurant|tour|tours|car|taxi|bus|limousine|train|ferry|speedboat|shuttle|minivan|transfer|motorbike|hotel|stay|travel|trip)\b/u', $kw )
 		) {
 			return 'ticket_price';
 		}
@@ -285,6 +323,11 @@ class SWA_Blog {
 			|| str_contains( $kw, 'mùa mưa' )
 		) {
 			return 'weather_guide';
+		}
+
+		// 5b. Travel Transportation Guide.
+		if ( $is_transport_intent ) {
+			return 'transportation_guide';
 		}
 
 		// 6. Destination Guide (default).
@@ -335,6 +378,35 @@ class SWA_Blog {
 				. "5. Popular Tours and Experiences by Traveler Type\n"
 				. "6. Costs, Tickets and Getting Around (Pricing/Logistics table)\n"
 				. "7. Suggested Itineraries (1-3 days grouped logically by area)",
+			'cruise_port_guide' => "1. Where Is [Cruise Port Name] Located?\n"
+				. "   - H3: [Cruise Port Name] Location and Overview (country, province/city, port type, terminal dock vs tender boat, distance to nearest major city)\n"
+				. "   - H3: [Cruise Port Name] vs. [Nearby Cruise Port Name] (compare locations, access routes, cruise itineraries where relevant)\n"
+				. "2. How Far Is [Cruise Port Name] from Popular Destinations? (MUST include Comparison Table: Destination | Approx. Distance | Estimated Drive Time | Main Attractions; plus H3: [Cruise Port] to [Destination 1/2/3] based on actual demand)\n"
+				. "3. Best Things to Do from [Cruise Port Name]\n"
+				. "   - H3: Explore [Destination / Attraction 1], Discover [Destination / Attraction 2], Visit [Destination / Attraction 3], Explore Nearby Attractions (highlights, suitability for cruise passengers, approx. time needed)\n"
+				. "4. How to Choose the Best Shore Excursion from [Cruise Port Name]\n"
+				. "   - H3: [Destination 1] or [Destination 2]: Which Should You Choose?, Best Shore Excursions for a Short Port Call, Best Shore Excursions for a Full-Day Port Call (only include comparisons/time recommendations supported by actual port schedules & routes)\n"
+				. "5. Transportation from [Cruise Port Name]\n"
+				. "   - H3: Private Car and Private Shore Excursions, Cruise-Line Shore Excursions vs. Private Tours, Taxi, Shuttle Bus and Public Transportation (only include confirmed available transport methods)\n"
+				. "6. Important Tips for Cruise Passengers Visiting [Destination]\n"
+				. "   - H3: Plan Around Your Cruise Ship's All-Aboard Time, Port Pickup and Meeting Arrangements, Currency, Documents and Travel Essentials, Weather and Seasonal Considerations",
+			'transportation_guide' => "1. How Far Is [Origin] from [Destination]? (lead with 40-65w self-contained GEO answer block; maintain 100% fact consistency across all sections)\n"
+				. "   - H3 1.1: [Origin] to [Destination] Distance and Travel Time (road distance, direct travel time, pure transit vs door-to-door time, main route & terrain)\n"
+				. "   - H3 1.2: Main Departure and Arrival Points (city center, hotels, airports, train/bus stations and how pickup/drop-off points change distance/time)\n"
+				. "   - H3 1.3: Factors That Affect Travel Time (traffic, seasonal weather, road/terrain conditions, rest/sightseeing stops, waiting & transfer times)\n"
+				. "   - H3 1.4: Direct Transfer vs. Sightseeing Journey (compare direct vs sightseeing times; only estimate when supported by real route/schedule)\n"
+				. "2. Best Ways to Get from [Origin] to [Destination] (lead with 40-65w GEO answer block; MUST include Comparison Table: Transport Option | Travel Time | Est. Cost | Comfort | Best For — list ONLY operating options, note required transfers, never use one leg's time for the whole journey, specify per-person vs per-vehicle pricing, scope & 'as of [Month Year]', followed by a 1-2 sentence Bottom line verdict)\n"
+				. "   - H3 2.1/2.2/2.3/2.4 ONLY for options that actually operate on this route (number sequentially): [Origin] to [Destination] by Private Car; ... by Bus or Limousine; ... by Train; ... by Motorbike or Easy Rider; plus optional H3 2.x: How to Book Transportation from [Origin] to [Destination]\n"
+				. "3. Which Route Should You Take? (lead with 40-65w GEO answer block)\n"
+				. "   - H3 3.1: [Route 1] - The Fastest or Most Direct Route; H3 3.2: [Route 2] - The Scenic Route; H3 3.3: Route Comparison: Distance, Travel Time and Road Conditions (MUST include table Route | Approx. Distance | Estimated Travel Time | Road Conditions | Main Advantages when meaningful route alternatives exist, followed by a 1-2 sentence Bottom line verdict); H3 3.4: Which Route Is Best for Your Trip?\n"
+				. "4. Best Places to Stop Between [Origin] and [Destination] (2-4 practical stops along route)\n"
+				. "   - H3 4.1/4.2/4.3: [Stop 1], [Stop 2], [Stop 3] (exact position vs main route, highlights, suggested duration, whether detour is needed); plus H3 4.4: Optional Detours and Additional Travel Time (never present off-route sites as convenient on-route stops)\n"
+				. "5. Which Is the Best Transportation Option for Your Trip? (keep ONLY segments that create real differences on this route; number sequentially 5.1, 5.2...; avoid repeating recommendations)\n"
+				. "   - H3 5.1: Best Option for Budget Travelers; H3 5.2: Best Option for Solo Travelers; H3 5.3: Best Option for Families and Groups; H3 5.4: Best Option for Scenic Travel; H3 5.5: Best Option for a Quick Transfer\n"
+				. "6. Suggested [Origin] to [Destination] Travel Itineraries (INCLUDE ONLY when route & duration make sightseeing practical; number sequentially 6.1, 6.2...; account for full driving, sightseeing, transfer, meal/rest & buffer times)\n"
+				. "   - H3 6.1: Direct Transfer - [Estimated Duration]; H3 6.2: Scenic Transfer - [Estimated Duration]; H3 6.3: Full-Day Sightseeing Journey (only if realistically feasible)\n"
+				. "7. Practical Tips for Traveling from [Origin] to [Destination] (number sequentially 7.1, 7.2...)\n"
+				. "   - H3 7.1: Best Time to Travel; H3 7.2: Pickup, Drop-Off and Luggage Arrangements; H3 7.3: Booking Transportation in Advance; H3 7.4: Travel Documents, Tickets and Booking Conditions; H3 7.5: Traveling with Children, Elderly Passengers and Extra Luggage",
 		);
 
 		return $templates[ $blog_type ] ?? $templates['destination_guide'];
@@ -353,8 +425,11 @@ class SWA_Blog {
 		string $length = 'medium',
 		string $detected_type = 'destination_guide'
 	): array {
-		$curr_month_year  = gmdate( 'F Y' );
-		$outline_template = self::get_outline_template_for_type( $detected_type );
+		$curr_month_year     = gmdate( 'F Y' );
+		$outline_template    = self::get_outline_template_for_type( $detected_type );
+		$transport_brief_ctx = 'transportation_guide' === $detected_type
+			? "TRANSPORTATION BRIEF FOCUS: Verify exact road/sea distance (km/miles), pure transit vs door-to-door time, ONLY operating transport modes (note any required transfers), per-person vs per-vehicle fare scope, and practical route alternatives in `verified_facts` so Step 2 has zero fact contradictions.\n"
+			: '';
 		$il_ctx_text      = ! empty( $internal_links_ctx )
 			? "REAL SITE URLS (Website Relevance & Internal Linking — only pick from this list, NEVER invent URLs):\n- " . implode( "\n- ", $internal_links_ctx ) . "\n"
 			: "REAL SITE URLS: None provided (return empty `internal_links` array).\n";
@@ -368,6 +443,7 @@ class SWA_Blog {
 			. "CURRENT DATE: {$curr_month_year}\n"
 			. ( '' !== $extra_notes ? "EDITORIAL NOTES: {$extra_notes}\n" : '' )
 			. $il_ctx_text
+			. $transport_brief_ctx
 			. "\nMANDATORY OUTLINE TEMPLATE FOR `{$detected_type}`:\n{$outline_template}\n"
 			. "\nTASKS:\n"
 			. "1. Keep `blog_type` as `{$detected_type}`.\n"
@@ -390,7 +466,8 @@ class SWA_Blog {
 			. "    - `format`: Content format in Vietnamese (e.g. `Đoạn GEO 40-65 từ + Đoạn ngắn`, `Bảng Logistics (Route/Distance/Time/Est. Cost USD)`, `H3 theo trải nghiệm + Danh sách`)\n"
 			. "    - `keyword_note`: Vietnamese guidance on Focus/Secondary keyword placement\n"
 			. "    - `fs_target`: boolean (`true` for Featured Snippet / GEO direct-answer sections)\n"
-			. "16. `faq_topics`: 5 concise English FAQ questions addressing remaining traveler doubts not fully answered in the body.\n\n"
+			. "16. `faq_topics`: 5 concise English FAQ questions addressing remaining traveler doubts not fully answered in the body.\n"
+			. "17. `overview_direct_answer` (ENGLISH, ~40-65 words, EXACTLY 3 concise sentences, ALL BLOG TYPES): Write a direct, AI-Overview-ready answer with ZERO generic intro fluff. Sentence 1 MUST open directly on the Focus Keyword (`{$focus_keyword}`) in the opening words/clause and immediately deliver the direct answer to the primary Search Intent (definition, verdict, price, route, or timing). Sentence 2 MUST provide key concrete facts from Verified Facts & Editorial Notes (location, distance, duration, cost, or main options). Sentence 3 MUST give actionable traveler guidance or decision criteria. FORBIDDEN openers: 'In today's...', 'Have you ever...', 'If you are planning...', 'Whether you are...', 'Welcome to...', 'Vietnam is known for...', 'When visiting...', 'Are you looking for...'.\n\n"
 			. "Return ONLY valid JSON with these exact keys:\n"
 			. "{\n"
 			. "  \"blog_type\": \"{$detected_type}\",\n"
@@ -399,6 +476,7 @@ class SWA_Blog {
 			. "  \"target_word_count\": \"...\",\n"
 			. "  \"search_intent\": \"...\",\n"
 			. "  \"serp_format\": \"...\",\n"
+			. "  \"overview_direct_answer\": \"...\",\n"
 			. "  \"reader_needs\": [\"...\"],\n"
 			. "  \"serp_gaps\": [\"[Topic Gap] ...\", \"[Depth Gap] ...\", \"[Quality Gap] ...\"],\n"
 			. "  \"information_gain\": \"...\",\n"
@@ -438,6 +516,8 @@ class SWA_Blog {
 			'event_guide'       => array( 'Event name', 'Dates / Typical timing', 'Location', 'Cost to join', 'Best time to attend' ),
 			'weather_guide'     => array( 'Climate type', 'Best months to visit', 'Rainy season', 'Temperature range (°C/°F)', 'Weather risks' ),
 			'activities_guide'  => array( 'Location', 'Best time to go', 'Recommended stay', 'Est. daily budget', 'Getting around' ),
+			'cruise_port_guide'    => array( 'Port name', 'Distance to main city', 'Docking / Tender type', 'Transport options', 'Recommended port-call buffer' ),
+			'transportation_guide' => array( 'Route', 'Approx. distance', 'Travel time', 'Transport options', 'Est. cost' ),
 		);
 
 		$blog_type = '' !== $forced_type ? sanitize_key( $forced_type ) : sanitize_key( (string) ( $raw['blog_type'] ?? 'destination_guide' ) );
@@ -528,8 +608,9 @@ class SWA_Blog {
 			'h1_suggestion'      => sanitize_text_field( (string) ( $raw['h1_suggestion'] ?? '' ) ),
 			'slug_suggestion'    => sanitize_title( (string) ( $raw['slug_suggestion'] ?? '' ) ),
 			'target_word_count'  => sanitize_text_field( (string) ( $raw['target_word_count'] ?? '' ) ),
-			'search_intent'      => sanitize_text_field( (string) ( $raw['search_intent'] ?? '' ) ),
-			'serp_format'        => sanitize_text_field( (string) ( $raw['serp_format'] ?? '' ) ),
+			'search_intent'          => sanitize_text_field( (string) ( $raw['search_intent'] ?? '' ) ),
+			'serp_format'            => sanitize_text_field( (string) ( $raw['serp_format'] ?? '' ) ),
+			'overview_direct_answer' => sanitize_text_field( (string) ( $raw['overview_direct_answer'] ?? '' ) ),
 			'reader_needs'       => $clean_str_list( $raw['reader_needs'] ?? array(), 8 ),
 			'serp_gaps'          => $clean_str_list( $raw['serp_gaps'] ?? array(), 6 ),
 			'information_gain'   => sanitize_text_field( (string) ( $raw['information_gain'] ?? '' ) ),
@@ -554,24 +635,25 @@ class SWA_Blog {
 		bool $use_search_grounding = false,
 		float $temperature = 0.5
 	) {
-		$models_to_try = array(
-			array( 'model' => 'gemini-3.5-flash-lite', 'wait' => 2 ),
-			array( 'model' => 'gemini-3.5-flash-lite', 'wait' => 0 ),
-			array( 'model' => 'gemini-2.5-flash', 'wait' => 0 ),
-			array( 'model' => 'gemini-3-flash-preview', 'wait' => 0 ),
-		);
-
-		$last_err = '';
-		foreach ( $models_to_try as $attempt ) {
-			$model   = $attempt['model'];
+		$models      = SWA_GEO::get_gemini_models();
+		$total_count = count( $models );
+		$last_err    = '';
+		foreach ( $models as $idx => $model ) {
+			$wait       = ( $idx < $total_count - 1 ) ? 1 : 0;
+			$gen_config = array();
+			if ( 'gemini-3.6-flash' !== $model ) {
+				$gen_config['temperature'] = $temperature;
+			}
 			$payload = array(
-				'contents'         => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
-				'generationConfig' => array( 'temperature' => $temperature ),
+				'contents' => array( array( 'parts' => array( array( 'text' => $prompt ) ) ) ),
 			);
 			if ( $use_search_grounding ) {
 				$payload['tools'] = array( array( 'google_search' => new stdClass() ) );
 			} else {
-				$payload['generationConfig']['responseMimeType'] = 'application/json';
+				$gen_config['responseMimeType'] = 'application/json';
+			}
+			if ( ! empty( $gen_config ) ) {
+				$payload['generationConfig'] = $gen_config;
 			}
 
 			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent?key=' . rawurlencode( $gemini_key );
@@ -586,8 +668,8 @@ class SWA_Blog {
 
 			if ( is_wp_error( $resp ) ) {
 				$last_err = 'Lỗi kết nối Gemini API: ' . $resp->get_error_message();
-				if ( $attempt['wait'] > 0 ) {
-					sleep( $attempt['wait'] );
+				if ( $wait > 0 ) {
+					sleep( $wait );
 				}
 				continue;
 			}
@@ -607,15 +689,22 @@ class SWA_Blog {
 					);
 				}
 				$last_err = 'Gemini trả về JSON không hợp lệ.';
+				if ( $wait > 0 ) {
+					sleep( $wait );
+				}
 				continue;
 			}
 
 			$msg      = $decoded['error']['message'] ?? "HTTP {$code}";
 			$last_err = 'Gemini API trả về lỗi: ' . $msg;
 
+			if ( in_array( $code, array( 401, 403 ), true ) || preg_match( '/api[\s_-]?key|permission|unauthorized|unauthenticated/i', (string) $msg ) ) {
+				return new WP_Error( 'swa_gemini_api', $last_err );
+			}
+
 			if ( in_array( $code, array( 400, 404, 429, 500, 502, 503, 504 ), true ) ) {
-				if ( $attempt['wait'] > 0 ) {
-					sleep( $attempt['wait'] );
+				if ( $wait > 0 ) {
+					sleep( $wait );
 				}
 				continue;
 			}
@@ -629,9 +718,9 @@ class SWA_Blog {
 	/**
 	 * Assemble the 8-part blog structure with native Gutenberg Shortcode & Rank Math FAQ Block (titleWrapper: p).
 	 */
-	private static function assemble_gutenberg_content( array $parsed ): string {
+	private static function assemble_gutenberg_content( array $parsed, string $focus_keyword = '' ): string {
 		if ( empty( $parsed['main_sections_html'] ) && ! empty( $parsed['content_html'] ) ) {
-			return wp_kses_post( (string) $parsed['content_html'] );
+			return self::bold_focus_keyword_in_html( wp_kses_post( (string) $parsed['content_html'] ), $focus_keyword );
 		}
 
 		$blocks = array();
@@ -639,7 +728,10 @@ class SWA_Blog {
 		// 1. Overview (3 direct sentences).
 		$overview = trim( wp_kses_post( (string) ( $parsed['overview_html'] ?? '' ) ) );
 		if ( '' !== $overview ) {
-			$blocks[] = $overview;
+			if ( ! preg_match( '/^\s*<p\b/i', $overview ) ) {
+				$overview = '<p>' . $overview . '</p>';
+			}
+			$blocks[] = self::bold_focus_keyword_in_html( $overview, $focus_keyword );
 		}
 
 		// 2. Table of Contents Shortcode block.
@@ -653,11 +745,13 @@ class SWA_Blog {
 			$blocks[] = "<!-- wp:list -->\n<ul class=\"wp-block-list\">\n{$li_html}\n</ul>\n<!-- /wp:list -->";
 		}
 
-		// 5. Main numbered content sections.
+		// 5. Main numbered content sections (enforce hierarchical H3 numbering: 2.1, 2.2 under H2 2. & bold Focus Keyword).
 		$main_html = trim( wp_kses_post( (string) ( $parsed['main_sections_html'] ?? '' ) ) );
 		$next_num  = 1;
 		if ( '' !== $main_html ) {
-			$blocks[] = $main_html;
+			$main_html = self::number_hierarchical_headings( $main_html );
+			$main_html = self::bold_focus_keyword_in_html( $main_html, $focus_keyword );
+			$blocks[]  = $main_html;
 			if ( preg_match_all( '/<h2[^>]*>\s*(\d+)\s*[\.\):\-]/i', $main_html, $hm ) && ! empty( $hm[1] ) ) {
 				$nums     = array_map( 'intval', $hm[1] );
 				$next_num = max( $nums ) + 1;
@@ -709,10 +803,121 @@ class SWA_Blog {
 		if ( '' !== $conclusion ) {
 			$conc_heading = $next_num . '. Conclusion';
 			$blocks[]     = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">" . esc_html( $conc_heading ) . "</h2>\n<!-- /wp:heading -->";
-			$blocks[]     = $conclusion;
+			$blocks[]     = self::bold_focus_keyword_in_html( $conclusion, $focus_keyword );
 		}
 
 		return implode( "\n\n", $blocks );
+	}
+
+	/**
+	 * Ensure <h3> inside numbered <h2> section N is numbered hierarchically as N.1, N.2, N.3,
+	 * and collapse any lone single <h3> inside an <h2> section into a bold paragraph so there is never an orphan N.1.
+	 */
+	private static function number_hierarchical_headings( string $html ): string {
+		$chunks     = preg_split( '/(<h2\b[^>]*>.*?<\/h2>)/is', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( ! is_array( $chunks ) || count( $chunks ) <= 1 ) {
+			return $html;
+		}
+
+		$out        = '';
+		$current_h2 = 0;
+
+		foreach ( $chunks as $chunk ) {
+			if ( preg_match( '/^<h2\b[^>]*>(.*?)<\/h2>$/is', $chunk, $hm ) ) {
+				$plain = trim( wp_strip_all_tags( $hm[1] ) );
+				if ( preg_match( '/^\s*(\d+)\s*[\.\):\-]/u', $plain, $nm ) ) {
+					$current_h2 = (int) $nm[1];
+				} else {
+					++$current_h2;
+				}
+				$out .= $chunk;
+				continue;
+			}
+
+			if ( $current_h2 <= 0 ) {
+				$out .= $chunk;
+				continue;
+			}
+
+			$h3_count = preg_match_all( '/<h3\b[^>]*>.*?<\/h3>/is', $chunk );
+			if ( 1 === $h3_count ) {
+				// Collapse lone H3 into a bold paragraph (without N.1 numbering) to prevent orphan N.1 headings.
+				$out .= (string) preg_replace_callback(
+					'/<h3\b[^>]*>(.*?)<\/h3>/is',
+					static function ( array $m ): string {
+						$clean = trim( (string) preg_replace( '/^\s*(?:\d+(?:\.\d+)+\s*[\.\):\-]?\s*|\d+\s*[\.\):\-]\s*)/u', '', ltrim( $m[1] ) ) );
+						return '' !== $clean ? '<p><strong>' . $clean . '</strong></p>' : '';
+					},
+					$chunk
+				);
+			} elseif ( $h3_count >= 2 ) {
+				$h3_index = 0;
+				$out     .= (string) preg_replace_callback(
+					'/<h3([^>]*)>(.*?)<\/h3>/is',
+					static function ( array $m ) use ( $current_h2, &$h3_index ): string {
+						++$h3_index;
+						$attrs       = $m[1];
+						$clean_inner = preg_replace( '/^\s*(?:\d+(?:\.\d+)+\s*[\.\):\-]?\s*|\d+\s*[\.\):\-]\s*)/u', '', ltrim( $m[2] ) );
+						$prefix      = $current_h2 . '.' . $h3_index . ' ';
+						return "<h3{$attrs}>{$prefix}{$clean_inner}</h3>";
+					},
+					$chunk
+				);
+			} else {
+				$out .= $chunk;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Wrap occurrences of the Focus Keyword in <b>...</b> inside body HTML,
+	 * safely skipping HTML attributes, headings (H1-H4), links (<a>), table headers (<th>), and existing <b>/<strong> tags.
+	 */
+	private static function bold_focus_keyword_in_html( string $html, string $focus_keyword ): string {
+		$kw = trim( preg_replace( '/\s+/u', ' ', $focus_keyword ) );
+		if ( '' === $kw || '' === trim( $html ) ) {
+			return $html;
+		}
+
+		$tokens = preg_split( '/(<[^>]+>)/is', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( ! is_array( $tokens ) ) {
+			return $html;
+		}
+
+		$skip_tags  = array( 'h1', 'h2', 'h3', 'h4', 'a', 'b', 'strong', 'th', 'script', 'style' );
+		$skip_depth = 0;
+		$pattern    = '/(?<![\p{L}\p{N}])(' . preg_quote( $kw, '/' ) . ')(?![\p{L}\p{N}])/iu';
+		$out        = '';
+
+		foreach ( $tokens as $tok ) {
+			if ( '' === $tok ) {
+				continue;
+			}
+			if ( '<' === $tok[0] && '>' === substr( $tok, -1 ) ) {
+				if ( preg_match( '/^<\s*([a-z0-9]+)\b(?![^>]*\/\s*>)/i', $tok, $om ) ) {
+					if ( in_array( strtolower( $om[1] ), $skip_tags, true ) ) {
+						++$skip_depth;
+					}
+				} elseif ( preg_match( '/^<\s*\/\s*([a-z0-9]+)\s*>$/i', $tok, $cm ) ) {
+					if ( in_array( strtolower( $cm[1] ), $skip_tags, true ) && $skip_depth > 0 ) {
+						--$skip_depth;
+					}
+				}
+				$out .= $tok;
+				continue;
+			}
+
+			if ( $skip_depth > 0 ) {
+				$out .= $tok;
+				continue;
+			}
+
+			$out .= (string) preg_replace( $pattern, '<b>$1</b>', $tok );
+		}
+
+		return $out;
 	}
 
 	/**

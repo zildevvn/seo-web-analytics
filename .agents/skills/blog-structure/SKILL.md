@@ -7,10 +7,12 @@ description: Chuẩn cấu trúc 8 phần cho bài viết blog tạo từ Tab 10
 
 Mọi bài viết blog được sinh bởi **Tab 10 (`10. Tạo Blog AI`)** phải tuân thủ đúng thứ tự 8 phần dưới đây:
 
-## 1. Mở bài (`Overview`)
-- Đi thẳng vào vấn đề trong **3 câu đầu tiên**, bám sát **Focus Keyword**.
-- Tận dụng trực tiếp các dữ kiện cốt lõi từ **Ghi chú thêm cho AI (tùy chọn)** (vị trí, thời điểm đi đẹp, cách di chuyển/tiếp cận, điểm nổi bật hoặc giải pháp cho băn khoăn chính của người đọc).
-- Không mở đầu sáo rỗng kiểu `"In today's fast-paced world..."` hay `"Have you ever wondered..."`.
+## 1. Mở bài (`Overview` — Bắt Buộc Cho Mọi Loại Blog)
+- **Đi thẳng vào Từ khóa chính (Focus Keyword) và vấn đề cốt lõi** ngay trong **3 câu đầu tiên** (`~40–65` từ, nằm trong 1 thẻ `<p>`), tối ưu chuẩn **Google AI Overview**:
+  - **Câu 1**: Mở trực tiếp bằng **Focus Keyword** (đặt ngay ở vế đầu câu) và trả lời ngay lập tức **Search Intent chính** của khách (định nghĩa, kết luận, giá vé, tuyến đường hoặc thời điểm đẹp).
+  - **Câu 2**: Đưa ngay các dữ kiện thực tế cốt lõi từ **Ghi chú thêm cho AI (tùy chọn)** và dữ kiện đã xác minh (vị trí, khoảng cách, thời lượng, chi phí, phương án chính).
+  - **Câu 3**: Đưa gợi ý quyết định thực tế cho người đọc (phù hợp với ai, lựa chọn/thời điểm tối ưu hoặc lưu ý quan trọng nhất).
+- **Cấm rào đón / mở đầu sáo rỗng**: Tuyệt đối không dùng các câu dẫn chung chung kiểu `"In today's fast-paced world..."`, `"Have you ever wondered..."`, `"If you are planning..."`, `"Whether you are..."`, `"Welcome to..."`, `"Vietnam is known for..."`.
 
 ## 2. Block Shortcode Mục lục
 - Chèn ngay sau đoạn Mở bài:
@@ -27,7 +29,8 @@ Mọi bài viết blog được sinh bởi **Tab 10 (`10. Tạo Blog AI`)** ph�
 - Dùng thẻ `<ul><li>...</li></ul>` liệt kê 4–6 thông tin thực tế, súc tích giúp người đọc nắm nhanh toàn bộ bài.
 
 ## 5. Phần Content chính đánh số thứ tự
-- Các mục chính dùng `<h2>` đánh số thứ tự rõ ràng: `1. ...`, `2. ...`, `3. ...` (kèm `<h3>`, `<p>`, `<ul>`, `<table>` và 2–4 Internal Link thực tế trên site).
+- Các mục chính dùng `<h2>` đánh số thứ tự rõ ràng: `1. ...`, `2. ...`, `3. ...` (kèm `<h3>` đánh số phân cấp theo mục cha: `2.1 ...`, `2.2 ...`, `<p>`, `<ul>`, `<table>` và 2–4 Internal Link thực tế trên site).
+- **Quy tắc chống thẻ `<h3>` đơn lẻ**: Chỉ tạo `<h3>` khi trong một `<h2>` có **từ 2 mục con trở lên** (`N.1`, `N.2`, ...). Nếu một `<h2>` chỉ có 1 ý/mục con duy nhất, gộp thẳng nội dung vào dưới thẻ `<h2>` đó, tuyệt đối không tạo lẻ `<h3> N.1`.
 
 ## 6. Tiêu đề `Frequently Asked Questions`
 - Dùng đúng thẻ `<h2>` và **đánh số thứ tự nối tiếp** ngay sau mục cuối cùng của phần Content chính (ví dụ phần chính kết thúc ở `5.` thì dùng `<h2>6. Frequently Asked Questions</h2>`).

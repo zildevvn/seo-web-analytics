@@ -5,11 +5,16 @@
 	let urlTrendChart = null;
 	let cachedLandingPages = [];
 	let cachedQueries = [];
+	let cachedAiReferral = [];
+	let cachedGeoVerified = {};
+	let cachedGeoRows = [];
 	let cachedActions = [];
 	let activeGroup = 'ALL';
 	let activeUrlHealthFilter = 'ALL';
 	let activeBucket = 'ALL';
 	let activeIntent = 'ALL';
+	let activeGeoKwBucket = 'ALL';
+	let activeGeoKwIntent = 'ALL';
 	let activePriority = 'ALL';
 	let activeActionStatus = 'ALL';
 	let activeActionCroOnly = false;
@@ -87,8 +92,11 @@
 			updateGroupCounts(data.group_counts || {});
 			renderLandingPagesTable();
 			cachedQueries = data.queries || [];
+			cachedAiReferral = data.ai_referral || [];
+			cachedGeoVerified = data.geo_verified_keywords || {};
 			updateBucketCounts(data.bucket_counts || {});
 			renderQueriesTable();
+			renderGeoQueriesTable();
 			renderOpportunities(data.opportunities || {});
 			cachedActions = data.actions || [];
 			updatePriorityCounts(data.priority_counts || {});
@@ -597,8 +605,16 @@
 		const rows = filtered.slice(0, 300).map((r) => {
 			const cSign = r.clicks_diff > 0 ? '+' : '';
 			const cCls = r.clicks_diff > 0 ? 'swa-delta-up' : (r.clicks_diff < 0 ? 'swa-delta-down' : 'swa-delta-flat');
+			const iDiff = Number(r.impressions_diff || 0);
+			const iDelta = Number(r.impressions_delta || 0);
+			const iSign = iDiff > 0 ? '+' : '';
+			const iCls = iDiff > 0 ? 'swa-delta-up' : (iDiff < 0 ? 'swa-delta-down' : 'swa-delta-flat');
+			const ctrDiff = Number(r.ctr_diff || 0);
+			const ctrSign = ctrDiff > 0 ? '+' : '';
+			const ctrCls = ctrDiff > 0 ? 'swa-delta-up' : (ctrDiff < 0 ? 'swa-delta-down' : 'swa-delta-flat');
 			const pSign = r.position_diff > 0 ? '+' : '';
 			const pCls = r.position_diff > 0 ? 'swa-delta-up' : (r.position_diff < 0 ? 'swa-delta-down' : 'swa-delta-flat');
+			const prevPosTxt = Number(r.prev_position || 0) > 0 ? r.prev_position : '—';
 			const intentMeta = intentLabels[r.intent] || { text: r.intent, title: '' };
 			const bucketText = (r.buckets || []).map((b) => bucketLabels[b] || b).join(', ') || 'Bình thường';
 			const statusBadge = r.is_cannibal
@@ -610,11 +626,238 @@
 					<td><strong>${r.query}</strong></td>
 					<td><span class="swa-intent-badge swa-intent--${r.intent}" title="${intentMeta.title}">${intentMeta.text}</span></td>
 					<td class="swa-url-cell"><a href="${r.page_url}" target="_blank" rel="noopener noreferrer">${r.page_path}</a></td>
-					<td class="is-num"><strong>${fmtNum(r.clicks)}</strong><br><small class="${cCls}">${r.clicks_delta >= 0 ? '+' : ''}${r.clicks_delta}% (${cSign}${fmtNum(r.clicks_diff)})</small></td>
-					<td class="is-num">${fmtNum(r.impressions)}</td>
-					<td class="is-num">${r.ctr}%</td>
-					<td class="is-num"><strong>${r.position}</strong><br><small class="${pCls}">${pSign}${r.position_diff} pos</small></td>
+					<td class="is-num"><strong>${fmtNum(r.clicks)}</strong><br><small style="color:var(--swa-color-muted-fg);font-weight:500;">Kỳ trước: ${fmtNum(r.prev_clicks || 0)}</small><br><small class="${cCls}">${r.clicks_delta >= 0 ? '+' : ''}${r.clicks_delta}% (${cSign}${fmtNum(r.clicks_diff)})</small></td>
+					<td class="is-num"><strong>${fmtNum(r.impressions)}</strong><br><small style="color:var(--swa-color-muted-fg);font-weight:500;">Kỳ trước: ${fmtNum(r.prev_impressions || 0)}</small><br><small class="${iCls}">${iDelta >= 0 ? '+' : ''}${iDelta}% (${iSign}${fmtNum(iDiff)})</small></td>
+					<td class="is-num"><strong>${r.ctr}%</strong><br><small style="color:var(--swa-color-muted-fg);font-weight:500;">Kỳ trước: ${Number(r.prev_ctr || 0)}%</small><br><small class="${ctrCls}">${ctrSign}${ctrDiff}%</small></td>
+					<td class="is-num"><strong>${r.position}</strong><br><small style="color:var(--swa-color-muted-fg);font-weight:500;">Kỳ trước: ${prevPosTxt}</small><br><small class="${pCls}">${pSign}${r.position_diff} pos</small></td>
 					<td>${statusBadge}</td>
+				</tr>
+			`;
+		}).join('');
+
+		$tbody.html(rows);
+	};
+
+	const renderGeoQueriesTable = () => {
+		const $tbody = $('#swa-geo-queries-tbody');
+		if (!$tbody.length) return;
+
+		// Map GA4 landing page metrics by normalized path
+		const lpByPath = {};
+		(cachedLandingPages || []).forEach((lp) => {
+			if (lp && lp.path) lpByPath[lp.path] = lp;
+		});
+
+		const commercialAiRx = /\b(best|top|vs|versus|compare|comparison|review|reviews|worth|recommend|recommended|alternative|alternatives|cheapest|luxury|budget)\b|(so sánh|tốt nhất|nên đi|có nên|đánh giá|gợi ý|top\s+\d+)/i;
+		const planningRx = /\b(best time|time to visit|weather|when to|itinerary|guide|tips|plan|planning|schedule|season|month|january|february|march|april|may|june|july|august|september|october|november|december|things to do|how to get|where to stay)\b|(lịch trình|kinh nghiệm|hướng dẫn|thời tiết|mùa nào|tháng|khi nào|cẩm nang|lập kế hoạch)/i;
+		const factDataRx = /\b(price|prices|cost|ticket|tickets|fee|fees|hours|open|opening|distance|how far|how much|how many|how long|duration)\b|\b\d+\s*(days?|nights?|hours?|hrs?|km|miles?|usd|vnd|baht|people|pax)\b|(giá vé|bao nhiêu|giờ mở cửa|khoảng cách|chi phí|\d+\s*(ngày|đêm|giờ|người|tiếng))/i;
+		const questionRx = /\b(how|what|why|when|where|which|who|is it|can you|do i|should|does|are there)\b|(bao nhiêu|khi nào|ở đâu|như thế nào|tại sao|có nên|là gì)|\?/i;
+
+		const geoCounts = {
+			ALL: 0,
+			verified_cited: 0,
+			verified_aio: 0,
+			verified_aio_missed: 0,
+			conversational: 0,
+			ai_opportunity: 0,
+			ga4_engaged: 0,
+			unverified: 0
+		};
+
+		const geoRows = [];
+		(cachedQueries || []).forEach((r) => {
+			const q = String(r.query || '');
+			const qKey = q.trim().toLowerCase();
+			const verified = (qKey && cachedGeoVerified && cachedGeoVerified[qKey]) ? cachedGeoVerified[qKey] : null;
+			const wordCount = q.trim() ? q.trim().split(/\s+/).length : 0;
+			const pos = Number(r.position || 0);
+			const prevPos = Number(r.prev_position || 0);
+			const clicks = Number(r.clicks || 0);
+			const prevClicks = Number(r.prev_clicks || 0);
+			const impr = Number(r.impressions || 0);
+			const prevImpr = Number(r.prev_impressions || 0);
+			const ctr = Number(r.ctr || 0);
+			const prevCtr = Number(r.prev_ctr || 0) > 0
+				? Number(r.prev_ctr)
+				: (prevImpr > 0 ? Number(((prevClicks / prevImpr) * 100).toFixed(2)) : 0);
+			const ctrDiff = (r.prev_ctr !== undefined && Number(r.prev_ctr) > 0)
+				? Number(r.ctr_diff || 0)
+				: Number((ctr - prevCtr).toFixed(2));
+			const posDiff = Number(r.position_diff || 0);
+			const lp = lpByPath[r.page_path] || null;
+			const ga4Sess = lp ? Number(lp.sessions || 0) : 0;
+			const ga4Eng = lp ? Number(lp.engagement_rate || 0) : 0;
+			const ga4Conv = lp ? Number(lp.conversions || 0) : 0;
+
+			const isCommercialAi = commercialAiRx.test(q) || r.intent === 'commercial';
+			const isPlanning = planningRx.test(q);
+			const isFactData = factDataRx.test(q);
+			const isQuestion = questionRx.test(q);
+			const isLongTail = wordCount >= 4;
+
+			const isConversational = isQuestion || isPlanning || isLongTail;
+			const isCtrAnomaly = (pos > 0 && pos <= 3 && impr >= 10 && ctr < 5.0)
+				|| (pos > 3 && pos <= 10 && impr >= 10 && ctr < 2.2)
+				|| (impr >= 20 && ctrDiff < -0.5 && posDiff >= -1.5)
+				|| (prevPos > 0 && prevPos <= 10 && pos > prevPos && clicks === 0 && impr >= 10)
+				|| (prevPos > 0 && prevPos <= 10 && pos > 10 && ctrDiff < -1.5 && impr >= 10)
+				|| (prevImpr > 0 && impr >= 15 && impr >= prevImpr * 1.5 && clicks === 0 && pos > 0 && pos <= 20);
+			const isAiOpportunity = (r.intent === 'informational' || r.intent === 'commercial' || isCommercialAi || isFactData) && impr >= 10;
+			const isGa4Engaged = ga4Sess >= 5 && (ga4Eng >= 45 || ga4Conv > 0);
+
+			const isVerified = !!verified;
+			const isVerifiedCited = !!(verified && (verified.status === 'cited' || verified.status === 'mentioned' || verified.domain_cited || verified.brand_mentioned));
+			const isVerifiedAio = !!(verified && (verified.has_ai_overview || verified.status === 'cited' || verified.status === 'mentioned' || verified.status === 'aio_other'));
+			const isVerifiedAioMissed = !!(verified && verified.has_ai_overview && !verified.domain_cited && !verified.brand_mentioned);
+
+			if (!isVerified && !isConversational && !isCtrAnomaly && !isAiOpportunity) return;
+
+			const groups = [];
+			if (isVerifiedCited) groups.push('verified_cited');
+			if (isVerifiedAio) groups.push('verified_aio');
+			if (isVerifiedAioMissed) groups.push('verified_aio_missed');
+			if (isConversational) groups.push('conversational');
+			if (isAiOpportunity) groups.push('ai_opportunity');
+			if (isGa4Engaged) groups.push('ga4_engaged');
+			if (!isVerified) groups.push('unverified');
+
+			const aiSignals = [];
+			if (isCommercialAi) aiSignals.push({ label: 'So sánh & Gợi ý', cls: 'swa-geo-signal-chip--commercial' });
+			if (isPlanning) aiSignals.push({ label: 'Lập kế hoạch', cls: 'swa-geo-signal-chip--planning' });
+			if (isFactData) aiSignals.push({ label: 'Fact / Data', cls: 'swa-geo-signal-chip--fact' });
+			if (isQuestion) aiSignals.push({ label: 'Câu hỏi', cls: 'swa-geo-signal-chip--question' });
+			if (isLongTail) aiSignals.push({ label: `Long-tail (${wordCount} từ)`, cls: 'swa-geo-signal-chip--longtail' });
+
+			geoCounts.ALL++;
+			groups.forEach((g) => { if (geoCounts[g] !== undefined) geoCounts[g]++; });
+
+			geoRows.push({
+				...r,
+				wordCount,
+				groups,
+				aiSignals,
+				verified,
+				isVerified,
+				isVerifiedCited,
+				isVerifiedAio,
+				isVerifiedAioMissed,
+				isConversational,
+				isAiOpportunity,
+				isGa4Engaged
+			});
+		});
+
+		cachedGeoRows = geoRows;
+
+		// Render GA4 AI Referral + Live Verification summary strip
+		const totalAiSess = (cachedAiReferral || []).reduce((s, r) => s + Number(r.sessions || 0), 0);
+		const topAiSrc = (cachedAiReferral || []).slice(0, 4).map((r) => `${escHtml(r.source)}: <strong>${fmtNum(r.sessions)}</strong>`).join(' · ');
+		const verifiedTotal = geoCounts.ALL - geoCounts.unverified;
+		const $aiSum = $('#swa-geo-ai-ref-summary');
+		if ($aiSum.length) {
+			const verifySummary = verifiedTotal > 0
+				? `Đã xác minh live: <strong>${fmtNum(verifiedTotal)}</strong> từ khóa · <span style="color:#059669;font-weight:700;">${fmtNum(geoCounts.verified_cited)} được trích dẫn/nhắc tên thật</span> · <span style="color:#7c3aed;font-weight:700;">${fmtNum(geoCounts.verified_aio)} có AI Overview thật</span>.`
+				: 'Chưa xác minh live từ khóa nào. Bấm <strong>Xác minh AI Overview thật</strong> ở trên để kiểm tra trực tiếp qua Gemini Search Grounding / Perplexity.';
+			$aiSum.html(
+				(totalAiSess > 0
+					? `<strong>AI Referral (GA4):</strong> <span style="color:#059669;font-weight:700;">${fmtNum(totalAiSess)} phiên</span> (${topAiSrc}) &nbsp;|&nbsp; `
+					: '<strong>AI Referral (GA4):</strong> Chưa ghi nhận phiên từ ChatGPT/Perplexity/Gemini &nbsp;|&nbsp; ') + verifySummary
+			);
+		}
+
+		$('#swa-kw-geo-total').text(fmtNum(geoCounts.ALL));
+		$('#swa-geo-query-pills .swa-pill').each(function () {
+			const b = $(this).data('geobucket');
+			$(this).find('.count').text(fmtNum(geoCounts[b] || 0));
+		});
+
+		const qFilter = ($('#swa-geo-query-search').val() || '').trim().toLowerCase();
+		const filtered = geoRows
+			.filter((r) => {
+				if (activeGeoKwBucket !== 'ALL' && !r.groups.includes(activeGeoKwBucket)) return false;
+				if (activeGeoKwIntent !== 'ALL' && r.intent !== activeGeoKwIntent) return false;
+				if (qFilter && !String(r.query || '').toLowerCase().includes(qFilter) && !String(r.page_url || '').toLowerCase().includes(qFilter)) return false;
+				return true;
+			})
+			.sort((a, b) => {
+				const aRank = a.isVerifiedCited ? 3 : (a.isVerifiedAio ? 2 : (a.isVerified ? 1 : 0));
+				const bRank = b.isVerifiedCited ? 3 : (b.isVerifiedAio ? 2 : (b.isVerified ? 1 : 0));
+				if (bRank !== aRank) return bRank - aRank;
+				return (Number(b.impressions || 0) - Number(a.impressions || 0)) || (Number(b.clicks || 0) - Number(a.clicks || 0));
+			});
+
+		if (!filtered.length) {
+			const emptyMsg = activeGeoKwBucket.startsWith('verified_')
+				? 'Chưa có từ khóa nào trong nhóm xác minh thật này. Hãy bấm <strong>Xác minh AI Overview thật</strong> ở trên để kiểm tra trực tiếp!'
+				: 'Chưa có từ khóa phù hợp nhóm GEO/AI Overview này. Hãy bấm <strong>Đồng bộ ngay</strong> để cập nhật dữ liệu GSC &amp; GA4.';
+			$tbody.html(`<tr><td colspan="8">${emptyMsg}</td></tr>`);
+			return;
+		}
+
+		const rows = filtered.slice(0, 300).map((r, idx) => {
+			const pos = Number(r.position || 0);
+			const prevPos = Number(r.prev_position || 0);
+			const posDiff = Number(r.position_diff || 0);
+
+			let deltaHtml = '<span class="swa-geo-rank-delta is-flat">—</span>';
+			if (pos > 0 && prevPos > 0) {
+				if (posDiff > 0) {
+					deltaHtml = `<span class="swa-geo-rank-delta is-up" title="Tăng ${posDiff} bậc so với kỳ trước">▲ +${posDiff}</span>`;
+				} else if (posDiff < 0) {
+					deltaHtml = `<span class="swa-geo-rank-delta is-down" title="Giảm ${Math.abs(posDiff)} bậc so với kỳ trước">▼ ${posDiff}</span>`;
+				} else {
+					deltaHtml = '<span class="swa-geo-rank-delta is-flat">0</span>';
+				}
+			}
+
+			let badgeHtml = '<span class="swa-geo-ai-badge is-unverified" title="Chưa kiểm tra live qua AI Search Grounding">Chưa xác minh</span>';
+			let statusColHtml = '';
+
+			if (r.verified) {
+				const v = r.verified;
+				if (v.status === 'cited' || v.domain_cited) {
+					badgeHtml = '<span class="swa-geo-ai-badge is-cited" title="Đã xác minh live: Domain của bạn được AI trích dẫn nguồn">✅ GEO Cited</span>';
+				} else if (v.status === 'mentioned' || v.brand_mentioned) {
+					badgeHtml = '<span class="swa-geo-ai-badge is-mentioned" title="Đã xác minh live: Thương hiệu được nhắc tên trong câu trả lời AI">✅ Brand Mention</span>';
+				} else if (v.has_ai_overview || v.status === 'aio_other') {
+					badgeHtml = '<span class="swa-geo-ai-badge is-aio" title="Đã xác minh live: Có AI Overview / Grounded Search (đang trích dẫn đối thủ)">⚡ AI Overview thật</span>';
+				} else {
+					badgeHtml = '<span class="swa-geo-ai-badge is-none" title="Đã xác minh live: AI trả lời không kèm trích dẫn web">⚪ Không AIO</span>';
+				}
+
+				const citDomains = (v.citations || [])
+					.map((c) => c.domain || '')
+					.filter(Boolean)
+					.filter((d, i, arr) => arr.indexOf(d) === i)
+					.slice(0, 3);
+				const citHtml = citDomains.length
+					? `<div class="swa-geo-cit-domains">Nguồn AI: ${citDomains.map((d) => `<code>${escHtml(d)}</code>`).join(', ')}</div>`
+					: '';
+				const metaLine = `<div class="swa-geo-verify-meta">${escHtml(v.engine || 'Gemini')} · ${escHtml(v.checked_at || '')} · <button type="button" class="swa-verify-single-geo-btn is-recheck" data-query="${escHtml(r.query)}" data-url="${escHtml(r.page_url || '')}">Kiểm tra lại</button></div>`;
+				statusColHtml = `<div class="swa-geo-signal-list">${r.aiSignals.slice(0, 2).map((s) => `<span class="swa-geo-signal-chip ${s.cls}">${escHtml(s.label)}</span>`).join('')}</div>${citHtml}${metaLine}`;
+			} else {
+				const signalsHtml = r.aiSignals.map((s) => `<span class="swa-geo-signal-chip ${s.cls}">${escHtml(s.label)}</span>`).join('');
+				statusColHtml = `<div class="swa-geo-signal-list">${signalsHtml || '<span class="swa-geo-signal-chip">Ứng viên GEO</span>'}</div><div class="swa-geo-verify-meta"><button type="button" class="swa-verify-single-geo-btn" data-query="${escHtml(r.query)}" data-url="${escHtml(r.page_url || '')}">Xác minh ngay</button></div>`;
+			}
+
+			return `
+				<tr>
+					<td style="text-align:center;color:var(--swa-color-muted-fg);font-family:var(--swa-font-mono);">${idx + 1}</td>
+					<td>
+						<div class="swa-geo-kw-head">
+							<strong>${escHtml(r.query)}</strong>
+							${badgeHtml}
+						</div>
+						<div class="swa-geo-kw-url">
+							<a href="${escHtml(r.page_url)}" target="_blank" rel="noopener noreferrer">${escHtml(r.page_path)}</a>
+						</div>
+					</td>
+					<td>${statusColHtml}</td>
+					<td class="is-num">${prevPos > 0 ? prevPos : '—'}</td>
+					<td class="is-num"><strong style="color:#0f766e;">${pos > 0 ? pos : '—'}</strong></td>
+					<td class="is-num" style="text-align:center;">${deltaHtml}</td>
+					<td class="is-num">${fmtNum(r.prev_clicks || 0)} &rarr; <strong>${fmtNum(r.clicks || 0)}</strong></td>
+					<td class="is-num">${fmtNum(r.prev_impressions || 0)} &rarr; <strong>${fmtNum(r.impressions || 0)}</strong></td>
 				</tr>
 			`;
 		}).join('');
@@ -1186,15 +1429,19 @@
 			$('#swa-audit-time').text(`Lần quét On-page gần nhất: ${auditAt}`);
 		}
 
-		const $aBody = $('#swa-audit-tbody');
-		if (!audit.length) {
-			$aBody.html('<tr><td colspan="8">Chưa có dữ liệu On-page Audit. Bấm "Quét On-page Audit" để kiểm tra cấu trúc nội dung thực tế.</td></tr>');
-		} else {
-			$aBody.html(audit.map((a) => {
+		const renderAuditRows = () => {
+			const issuesOnly = $('#swa-audit-issues-only').is(':checked');
+			const list = issuesOnly ? audit.filter((a) => (a.issues || []).length > 0) : audit;
+			const $aBody = $('#swa-audit-tbody');
+			if (!list.length) {
+				$aBody.html(`<tr><td colspan="8">${audit.length ? 'Không có URL nào có lỗi.' : 'Chưa có dữ liệu On-page Audit. Bấm "Quét On-page Audit" để kiểm tra cấu trúc nội dung thực tế.'}</td></tr>`);
+				return;
+			}
+			$aBody.html(list.map((a) => {
 				const statusCls = a.status >= 200 && a.status < 300 ? 'swa-badge--A' : 'swa-badge--C';
 				const wordsCls = a.word_count > 0 && a.word_count < 400 ? 'swa-delta-down' : '';
 				const issuesHtml = (a.issues || []).length
-					? (a.issues || []).map((iss) => `<span class="swa-badge swa-badge--C" style="margin:2px 4px 2px 0;">${iss}</span>`).join('')
+					? (a.issues || []).map((iss) => `<span class="swa-badge swa-badge--C" style="margin:2px 4px 2px 0;">${escHtml(iss)}</span>`).join('')
 					: '<span class="swa-badge swa-badge--A">Đạt chuẩn</span>';
 
 				const semBadge = a.top_query
@@ -1202,28 +1449,50 @@
 					: '<span class="swa-badge swa-badge--E">—</span>';
 				const ctaBadge = a.has_cta ? '<span class="swa-badge swa-badge--A">Có CTA</span>' : '<span class="swa-badge swa-badge--C">Thiếu CTA</span>';
 				const schemaBadge = a.has_schema ? '<span class="swa-badge swa-badge--A">Schema</span>' : '<span class="swa-badge swa-badge--E">No Schema</span>';
+				const eeatBadge = a.has_eeat ? '<span class="swa-badge swa-badge--A">E-E-A-T</span>' : '<span class="swa-badge swa-badge--D">Thiếu E-E-A-T</span>';
+				const altInfo = a.imgs_missing_alt > 0 ? `<br><small style="color:#dc2626;">${a.imgs_missing_alt} thiếu alt</small>` : '';
 
 				return `
 					<tr>
 						<td class="swa-url-cell">
-							<a href="${a.url}" target="_blank" rel="noopener noreferrer">${a.path || a.url}</a>
-							${a.title ? `<div class="swa-url-full" title="${a.title}">${a.title.slice(0, 55)}${a.title.length > 55 ? '...' : ''}</div>` : ''}
-							${a.top_query ? `<div class="swa-url-full">Query: <strong>${a.top_query}</strong></div>` : ''}
+							<a href="${escHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escHtml(a.path || a.url)}</a>
+							${a.title ? `<div class="swa-url-full" title="${escHtml(a.title)}">${escHtml(a.title.slice(0, 55))}${a.title.length > 55 ? '...' : ''}</div>` : ''}
+							${a.top_query ? `<div class="swa-url-full">Query: <strong>${escHtml(a.top_query)}</strong></div>` : ''}
 						</td>
 						<td class="is-num"><span class="swa-badge ${statusCls}">${a.status || 'ERR'}</span></td>
-						<td class="is-num ${wordsCls}"><strong>${fmtNum(a.word_count)}</strong><br><small>${a.img_count || 0} ảnh</small></td>
+						<td class="is-num ${wordsCls}"><strong>${fmtNum(a.word_count)}</strong><br><small>${a.img_count || 0} ảnh</small>${altInfo}</td>
 						<td class="is-num">${a.title_len} / ${a.meta_len}</td>
 						<td class="is-num">${a.h1_count} / ${a.h2_count || 0} / ${a.h3_count || 0}</td>
 						<td class="is-num"><strong>${a.incoming_links || 0}</strong> / ${a.internal_links}</td>
-						<td><div style="display:flex;gap:4px;flex-wrap:wrap;">${semBadge}${ctaBadge}${schemaBadge}</div></td>
+						<td><div style="display:flex;gap:4px;flex-wrap:wrap;">${semBadge}${ctaBadge}${schemaBadge}${eeatBadge}</div></td>
 						<td>${issuesHtml}</td>
 					</tr>
 				`;
 			}).join(''));
+		};
+
+		if (audit.length) {
+			const withIssues = audit.filter((a) => (a.issues || []).length > 0).length;
+			const dupTitles = audit.filter((a) => a.duplicate_title).length;
+			const dupMetas = audit.filter((a) => a.duplicate_meta).length;
+			const avgWords = Math.round(audit.reduce((s, a) => s + Number(a.word_count || 0), 0) / audit.length);
+			$('#swa-audit-summary').html(`
+				<span class="swa-pill swa-status-ok">${audit.length - withIssues} Đạt chuẩn</span>
+				<span class="swa-pill ${withIssues ? 'swa-status-warn' : 'swa-status-ok'}">${withIssues} URL có lỗi</span>
+				<span class="swa-pill">TB ${fmtNum(avgWords)} chữ/trang</span>
+				${dupTitles ? `<span class="swa-pill swa-status-bad">${dupTitles} Trùng Title</span>` : ''}
+				${dupMetas ? `<span class="swa-pill swa-status-warn">${dupMetas} Trùng Meta</span>` : ''}
+			`);
+		} else {
+			$('#swa-audit-summary').empty();
 		}
+
+		$('#swa-audit-issues-only').off('change.swaAudit').on('change.swaAudit', renderAuditRows);
+		renderAuditRows();
 	};
 
 	let cachedTechAudit = {};
+	let activeTechRuleFilter = 'all';
 
 	const renderTechnicalTab = (tech, annotations) => {
 		cachedTechAudit = tech || {};
@@ -1236,47 +1505,76 @@
 		if (rep && rep.categories) {
 			$('#swa-export-tech-md-btn').show();
 			const sc = Number(rep.score || 0);
+			const rawSc = rep.raw_score !== undefined ? Number(rep.raw_score) : sc;
 			const gr = rep.grade || 'F';
 			const gCls = gr === 'A' || gr === 'B' ? 'swa-status-ok' : (gr === 'C' || gr === 'D' ? 'swa-status-warn' : 'swa-status-bad');
 			const cnt = rep.counts || {};
-			$('#swa-tech-score-sub').text(`Đánh giá trên ${(tech.urls || []).length} URL (trọng số 6 nhóm chuẩn SEOmator PHP).`);
+			$('#swa-tech-score-sub').text(`Đánh giá trên ${(tech.urls || []).length} URL (trọng số 7 nhóm chuẩn SEOmator + Core Web Vitals).`);
 			$('#swa-tech-score-badges').html(`
 				<span class="swa-pill ${gCls}" style="font-size:13px;"><strong>${sc}/100 (Grade ${escHtml(gr)})</strong></span>
 				<span class="swa-pill swa-status-ok">${cnt.pass || 0} Pass</span>
 				<span class="swa-pill swa-status-warn">${cnt.warn || 0} Warn</span>
 				<span class="swa-pill swa-status-bad">${cnt.fail || 0} Fail</span>
+				<span class="swa-pill">${cnt['not-measured'] || 0} Chưa đo</span>
 			`);
 
+			const caps = rep.score_caps || [];
+			if (caps.length) {
+				$('#swa-tech-score-caps').html(
+					`<strong>Score Cap đang kích hoạt (Điểm gốc ${rawSc} → bị giới hạn ở ${sc}/100):</strong> `
+					+ caps.map((cp) => escHtml(cp.reason)).join(' ')
+				).show();
+			} else {
+				$('#swa-tech-score-caps').hide().empty();
+			}
+
 			$('#swa-tech-cat-grid').html((rep.categories || []).map((c) => {
-				const cCls = c.score >= 85 ? 'swa-dist-fill--A' : (c.score >= 60 ? 'swa-dist-fill--B' : 'swa-dist-fill--C');
+				const isUnmeasured = c.score === null || c.score === undefined;
+				const cScore = isUnmeasured ? 0 : Number(c.score);
+				const cCls = cScore >= 85 ? 'swa-dist-fill--A' : (cScore >= 60 ? 'swa-dist-fill--B' : 'swa-dist-fill--C');
 				return `
 					<div style="padding:8px 10px;border:1px solid var(--swa-color-border);border-radius:6px;background:var(--swa-color-bg);">
 						<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:4px;">
 							<span>${escHtml(c.name)} (${c.weight}%)</span>
-							<span style="font-family:var(--swa-font-mono);">${c.score}/100</span>
+							<span style="font-family:var(--swa-font-mono);">${isUnmeasured ? 'Chưa đo' : `${cScore}/100`}</span>
 						</div>
-						<div class="swa-dist-bar"><div class="swa-dist-fill ${cCls}" style="width:${c.score}%;"></div></div>
-						<div style="font-size:11px;color:var(--swa-color-muted);margin-top:4px;">Pass: ${c.pass} · Warn: ${c.warn} · Fail: ${c.fail}</div>
+						<div class="swa-dist-bar"><div class="swa-dist-fill ${cCls}" style="width:${isUnmeasured ? 0 : cScore}%;"></div></div>
+						<div style="font-size:11px;color:var(--swa-color-muted);margin-top:4px;">Pass: ${c.pass} · Warn: ${c.warn} · Fail: ${c.fail}${c['not-measured'] ? ` · Chưa đo: ${c['not-measured']}` : ''}</div>
 					</div>
 				`;
 			}).join(''));
 
-			const catNames = { core: 'Core & Crawl', links: 'Links & Redirects', schema: 'Schema & Social', images: 'Images & E-E-A-T', security: 'Security', hygiene: 'GEO & Hygiene' };
-			$('#swa-tech-rules-tbody').html((rep.rules || []).map((r) => {
-				const stBadge = r.status === 'pass'
-					? '<span class="swa-pill swa-status-ok">PASS</span>'
-					: (r.status === 'warn' ? '<span class="swa-pill swa-status-warn">WARN</span>' : '<span class="swa-pill swa-status-bad">FAIL</span>');
-				const urlsTxt = (r.urls || []).length ? r.urls.slice(0, 4).map((u) => `<code>${escHtml(u)}</code>`).join(' ') + (r.urls.length > 4 ? ` (+${r.urls.length - 4})` : '') : '—';
-				return `
-					<tr>
-						<td>${stBadge}</td>
-						<td style="font-size:11.5px;">${escHtml(catNames[r.cat] || r.cat)}</td>
-						<td><div style="font-weight:600;font-size:12px;">${escHtml(r.title)}</div><div style="font-size:10.5px;color:var(--swa-color-muted);font-family:var(--swa-font-mono);">${escHtml(r.id)}</div></td>
-						<td style="font-size:11px;word-break:break-all;">${urlsTxt}</td>
-						<td style="font-size:11.5px;color:#334155;">${escHtml(r.fix)}</td>
-					</tr>
-				`;
-			}).join(''));
+			const catNames = { core: 'Core & Crawl', links: 'Links & Redirects', schema: 'Schema & Social', images: 'Images & E-E-A-T', security: 'Security', hygiene: 'GEO & Hygiene', performance: 'CWV Perf' };
+			const renderRulesTable = () => {
+				const rules = (rep.rules || []).filter((r) => activeTechRuleFilter === 'all' || r.status === activeTechRuleFilter);
+				if (!rules.length) {
+					$('#swa-tech-rules-tbody').html('<tr><td colspan="5">Không có rule nào ở trạng thái này.</td></tr>');
+					return;
+				}
+				$('#swa-tech-rules-tbody').html(rules.map((r) => {
+					const stBadge = r.status === 'pass'
+						? '<span class="swa-pill swa-status-ok">PASS</span>'
+						: (r.status === 'warn' ? '<span class="swa-pill swa-status-warn">WARN</span>' : (r.status === 'not-measured' ? '<span class="swa-pill">CHƯA ĐO</span>' : '<span class="swa-pill swa-status-bad">FAIL</span>'));
+					const urlsTxt = (r.urls || []).length ? r.urls.slice(0, 4).map((u) => `<code>${escHtml(u)}</code>`).join(' ') + (r.urls.length > 4 ? ` (+${r.urls.length - 4})` : '') : '—';
+					return `
+						<tr>
+							<td>${stBadge}</td>
+							<td style="font-size:11.5px;">${escHtml(catNames[r.cat] || r.cat)}</td>
+							<td><div style="font-weight:600;font-size:12px;">${escHtml(r.title)}</div><div style="font-size:10.5px;color:var(--swa-color-muted);font-family:var(--swa-font-mono);">${escHtml(r.id)} (w:${r.weight || 1})</div></td>
+							<td style="font-size:11px;word-break:break-all;">${urlsTxt}</td>
+							<td style="font-size:11.5px;color:#334155;">${escHtml(r.fix)}</td>
+						</tr>
+					`;
+				}).join(''));
+			};
+
+			$('.swa-tech-filter-btn').off('click.swaTechFilter').on('click.swaTechFilter', function () {
+				activeTechRuleFilter = $(this).data('status') || 'all';
+				$('.swa-tech-filter-btn').removeClass('is-active');
+				$(this).addClass('is-active');
+				renderRulesTable();
+			});
+			renderRulesTable();
 			$('#swa-tech-score-card').show();
 		} else {
 			$('#swa-tech-score-card').hide();
@@ -1286,20 +1584,25 @@
 		const robots = tech.robots || {};
 		const sitemap = tech.sitemap || {};
 		const cwv = tech.cwv || {};
+		const llms = tech.llms_txt || {};
+		const aiBots = robots.ai_crawlers || {};
+		const aiBlocked = Object.entries(aiBots).filter(([, v]) => v === 'blocked').map(([k]) => k);
 
 		const rOk = robots.status === 200 && !(robots.issues || []).length;
 		const sOk = sitemap.status === 200 && !(sitemap.issues || []).length;
+		const sampledList = sitemap.sampled_urls || [];
+		const sampledOk = sampledList.filter((x) => x.status === 200).length;
 
 		const cardsHtml = `
 			<div class="swa-kpi-card">
-				<div class="swa-kpi-top"><span class="swa-kpi-title">robots.txt</span></div>
+				<div class="swa-kpi-top"><span class="swa-kpi-title">robots.txt & AI Bots</span></div>
 				<div class="swa-kpi-value" style="font-size:18px;">${robots.status ? `HTTP ${robots.status}` : 'Chưa quét'}</div>
-				<div class="swa-kpi-delta">${rOk ? '<span class="swa-delta-up">Hợp lệ</span>' : `<span class="swa-delta-down">${(robots.issues || ['Chưa kiểm tra']).join(', ')}</span>`}</div>
+				<div class="swa-kpi-delta">${rOk ? `<span class="swa-delta-up">Hợp lệ</span>` : `<span class="swa-delta-down">${escHtml((robots.issues || ['Chưa kiểm tra']).join(', '))}</span>`}${aiBlocked.length ? ` · <span class="swa-delta-down">Chặn: ${escHtml(aiBlocked.join(', '))}</span>` : (Object.keys(aiBots).length ? ' · AI Bots OK' : '')}</div>
 			</div>
 			<div class="swa-kpi-card">
-				<div class="swa-kpi-top"><span class="swa-kpi-title">Sitemap XML</span></div>
+				<div class="swa-kpi-top"><span class="swa-kpi-title">Sitemap XML & llms.txt</span></div>
 				<div class="swa-kpi-value" style="font-size:18px;">${sitemap.loc_count ? `${fmtNum(sitemap.loc_count)} mục` : (sitemap.status ? `HTTP ${sitemap.status}` : 'Chưa quét')}</div>
-				<div class="swa-kpi-delta">${sOk ? '<span class="swa-delta-up">Sitemap hợp lệ</span>' : `<span class="swa-delta-down">${(sitemap.issues || ['Chưa kiểm tra']).join(', ')}</span>`}</div>
+				<div class="swa-kpi-delta">${sOk ? `<span class="swa-delta-up">Hợp lệ${sampledList.length ? ` (${sampledOk}/${sampledList.length} mẫu 200)` : ''}</span>` : `<span class="swa-delta-down">${escHtml((sitemap.issues || ['Chưa kiểm tra']).join(', '))}</span>`} · llms.txt: ${llms.exists ? '<span class="swa-delta-up">Có</span>' : '<span class="swa-delta-flat">Chưa có</span>'}</div>
 			</div>
 			<div class="swa-kpi-card">
 				<div class="swa-kpi-top"><span class="swa-kpi-title">Mobile Performance (PSI)</span></div>
@@ -1614,6 +1917,167 @@
 
 	$('#swa-query-search').on('input', renderQueriesTable);
 
+	// Sub-tabs inside Tab 02 (SEO vs GEO) & GEO Query filters
+	$(document).on('click', '#swa-kw-subtabs .swa-pill', function () {
+		const sub = $(this).data('kwtab') || 'seo';
+		$('#swa-kw-subtabs .swa-pill').removeClass('is-active');
+		$(this).addClass('is-active');
+		$('.swa-kw-subpane').hide();
+		$(`#swa-kw-pane-${sub}`).show();
+		if (sub === 'geo') {
+			renderGeoQueriesTable();
+		}
+	});
+
+	$(document).on('click', '#swa-geo-query-pills .swa-pill', function () {
+		$('#swa-geo-query-pills .swa-pill').removeClass('is-active');
+		$(this).addClass('is-active');
+		activeGeoKwBucket = $(this).data('geobucket') || 'ALL';
+		renderGeoQueriesTable();
+	});
+
+	$('#swa-geo-intent-filter').on('change', function () {
+		activeGeoKwIntent = $(this).val() || 'ALL';
+		renderGeoQueriesTable();
+	});
+
+	$('#swa-geo-query-search').on('input', renderGeoQueriesTable);
+
+	// Live-verify GEO / AI Overview keywords in batches
+	const runGeoKeywordVerification = (itemsToVerify, onComplete) => {
+		const siteId = $('#swa-site-filter').val() || 0;
+		const chunkSize = 2;
+		const chunks = [];
+		for (let i = 0; i < itemsToVerify.length; i += chunkSize) {
+			chunks.push(itemsToVerify.slice(i, i + chunkSize));
+		}
+
+		let doneCount = 0;
+		let errCount = 0;
+		let lastError = '';
+		const total = itemsToVerify.length;
+		const $prog = $('#swa-geo-verify-progress');
+		$prog.text(`Đang xác minh 0/${total} từ khóa qua Gemini Search Grounding / Perplexity...`).show();
+
+		const nextChunk = (idx) => {
+			if (idx >= chunks.length) {
+				if (errCount > 0) {
+					$prog.text(`Hoàn tất ${doneCount}/${total} từ khóa (${errCount} lỗi${lastError ? ': ' + lastError : ''}).`);
+					if (lastError) {
+						showNotice(`Lỗi xác minh GEO: ${lastError}`, 'error');
+					}
+				} else {
+					$prog.text(`Hoàn tất xác minh ${doneCount}/${total} từ khóa.`);
+					setTimeout(() => $prog.fadeOut(300), 3000);
+				}
+				if (typeof onComplete === 'function') onComplete();
+				return;
+			}
+
+			$.ajax({
+				url: swaAdmin.ajaxUrl,
+				method: 'POST',
+				timeout: 90000,
+				data: {
+					action: 'swa_verify_geo_keywords',
+					nonce: swaAdmin.nonce,
+					site_id: siteId,
+					keywords: JSON.stringify(chunks[idx])
+				}
+			}).done((res) => {
+				if (!res.success) {
+					showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+					$prog.hide();
+					if (typeof onComplete === 'function') onComplete();
+					return;
+				}
+				const data = res.data || {};
+				if (data.verified_map) {
+					cachedGeoVerified = { ...cachedGeoVerified, ...data.verified_map };
+				}
+				const chunkResults = data.results || [];
+				let chunkErrors = 0;
+				chunkResults.forEach((r) => {
+					if (r.error) {
+						errCount++;
+						chunkErrors++;
+						lastError = r.error;
+					}
+				});
+				doneCount += chunks[idx].length;
+				$prog.text(`Đang xác minh ${doneCount}/${total} từ khóa qua Gemini Search Grounding / Perplexity...`);
+				renderGeoQueriesTable();
+
+				if (data.quota_exceeded || (chunkResults.length > 0 && chunkErrors === chunkResults.length)) {
+					const errText = data.quota_error || lastError || swaAdmin.i18n.errorGeneric;
+					const isQuotaErr = Boolean(data.quota_exceeded) || /quota|rate[\s-]?limit|429|exceeded|limit:\s*0/i.test(errText);
+					const quotaHint = isQuotaErr ? ' (Lưu ý: Google Search Grounding bị tắt trên gói Free Tier (limit: 0). Vui lòng bật Billing trên Google AI Studio để nhận 5.000 lượt grounded search miễn phí/tháng, hoặc nhập thêm Perplexity API Key trong Settings để hệ thống tự chuyển dự phòng).' : '';
+					$prog.text(`Dừng xác minh do lỗi API: ${errText}${quotaHint}`);
+					showNotice(`Lỗi xác minh GEO: ${errText}${quotaHint}`, 'error');
+					if (typeof onComplete === 'function') onComplete();
+					return;
+				}
+
+				nextChunk(idx + 1);
+			}).fail((jqXHR, textStatus, errorThrown) => {
+				const serverMsg = jqXHR.responseJSON?.data?.message;
+				const httpInfo = textStatus === 'timeout'
+					? 'Hết thời gian chờ phản hồi (Timeout)'
+					: (jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus);
+				const msg = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
+				showNotice(msg, 'error');
+				$prog.hide();
+				if (typeof onComplete === 'function') onComplete();
+			});
+		};
+
+		nextChunk(0);
+	};
+
+	$(document).on('click', '#swa-verify-geo-kw-btn', function () {
+		const $btn = $(this);
+		const limit = Number($('#swa-geo-verify-limit').val() || 10);
+		const qFilter = ($('#swa-geo-query-search').val() || '').trim().toLowerCase();
+
+		const candidates = (cachedGeoRows || [])
+			.filter((r) => {
+				if (r.isVerified) return false;
+				if (activeGeoKwBucket !== 'ALL' && !activeGeoKwBucket.startsWith('verified_') && activeGeoKwBucket !== 'unverified') {
+					if (!r.groups.includes(activeGeoKwBucket)) return false;
+				}
+				if (activeGeoKwIntent !== 'ALL' && r.intent !== activeGeoKwIntent) return false;
+				if (qFilter && !String(r.query || '').toLowerCase().includes(qFilter) && !String(r.page_url || '').toLowerCase().includes(qFilter)) return false;
+				return true;
+			})
+			.sort((a, b) => Number(b.impressions || 0) - Number(a.impressions || 0))
+			.slice(0, limit)
+			.map((r) => ({ query: r.query, page_url: r.page_url || '' }));
+
+		if (!candidates.length) {
+			showNotice('Tất cả từ khóa phù hợp đã được xác minh hoặc chưa có dữ liệu từ khóa.', 'warning');
+			return;
+		}
+
+		$btn.prop('disabled', true).find('span').text('Đang xác minh...');
+		runGeoKeywordVerification(candidates, () => {
+			$btn.prop('disabled', false).find('span').text('Xác minh AI Overview thật');
+		});
+	});
+
+	$(document).on('click', '.swa-verify-single-geo-btn', function () {
+		const $btn = $(this);
+		const origText = $btn.text();
+		const query = String($btn.data('query') || '');
+		const url = String($btn.data('url') || '');
+		if (!query) return;
+		$btn.prop('disabled', true).text('Đang kiểm tra...');
+		runGeoKeywordVerification([{ query, page_url: url }], () => {
+			if (document.body.contains($btn[0])) {
+				$btn.prop('disabled', false).text(origText);
+			}
+		});
+	});
+
 	$(document).on('click', '.swa-jump-queries-btn', function () {
 		const path = $(this).data('path') || '';
 		$('#swa-query-search').val(path);
@@ -1629,13 +2093,18 @@
 		$btn.addClass('is-loading').prop('disabled', true);
 		showNotice(swaAdmin.i18n.syncing, 'warning');
 
-		$.post(swaAdmin.ajaxUrl, {
-			action: 'swa_sync_data',
-			nonce: swaAdmin.nonce,
-			site_id: $('#swa-site-filter').val() || 0,
-			days: $('#swa-range-filter').val() || 28
+		$.ajax({
+			url: swaAdmin.ajaxUrl,
+			method: 'POST',
+			timeout: 300000,
+			data: {
+				action: 'swa_sync_data',
+				nonce: swaAdmin.nonce,
+				site_id: $('#swa-site-filter').val() || 0,
+				days: $('#swa-range-filter').val() || 28
+			}
 		}).done((res) => {
-			if (res.success) {
+			if (res && res.success) {
 				const warns = res.data.warnings && res.data.warnings.length
 					? `<br><small>Lưu ý: ${res.data.warnings.join(' | ')}</small>`
 					: '';
@@ -1647,11 +2116,13 @@
 				showNotice(`${swaAdmin.i18n.syncDone} (${res.data.synced_rows || 0} bản ghi ngày)${pfText}${warns}`, warns ? 'warning' : 'success');
 				loadDashboard();
 			} else {
-				showNotice(res.data?.message || swaAdmin.i18n.errorGeneric, 'error');
+				showNotice(res?.data?.message || swaAdmin.i18n.errorGeneric, 'error');
 			}
 		}).fail((jqXHR, textStatus, errorThrown) => {
 			const serverMsg = jqXHR.responseJSON?.data?.message;
-			const httpInfo = jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus;
+			const httpInfo = textStatus === 'timeout'
+				? 'Hết thời gian chờ phản hồi (Timeout)'
+				: (jqXHR.status ? `HTTP ${jqXHR.status}${errorThrown ? ` (${errorThrown})` : ''}` : textStatus);
 			const detail = serverMsg || (httpInfo ? `${swaAdmin.i18n.errorGeneric} [${httpInfo}]` : swaAdmin.i18n.errorGeneric);
 			showNotice(detail, 'error');
 		}).always(() => {
@@ -1675,6 +2146,32 @@
 			}
 		}).fail(() => {
 			$res.text(swaAdmin.i18n.errorGeneric).css('color', '#DC2626');
+		});
+	});
+
+	// Test Gemini API Key & Google Search Grounding (Settings Page)
+	$('#swa-test-gemini-btn').on('click', function () {
+		const $btn = $(this);
+		const $res = $('#swa-test-gemini-result');
+		$btn.prop('disabled', true);
+		$res.text(swaAdmin.i18n.testing || 'Đang kiểm tra Gemini & Grounding...').css('color', '#475569');
+
+		$.post(swaAdmin.ajaxUrl, {
+			action: 'swa_test_gemini_connection',
+			nonce: swaAdmin.nonce,
+			api_key: ($('#swa_gemini_api_key').val() || '').trim()
+		}).done((res) => {
+			if (res && res.success) {
+				$res.text(res.data?.message || 'OK').css('color', '#059669');
+			} else {
+				const diag = res?.data?.diagnostic;
+				const color = diag?.standard?.ok ? '#D97706' : '#DC2626';
+				$res.text(res?.data?.message || swaAdmin.i18n.errorGeneric).css('color', color);
+			}
+		}).fail(() => {
+			$res.text(swaAdmin.i18n.errorGeneric).css('color', '#DC2626');
+		}).always(() => {
+			$btn.prop('disabled', false);
 		});
 	});
 
@@ -3004,18 +3501,29 @@
 		const domain = $('#swa-site-filter option:selected').text().trim();
 		let md = `# Site SEO Audit Report — ${domain}\n`;
 		md += `- **Audited at:** ${cachedTechAudit.audited_at || ''}\n`;
-		md += `- **Overall Score:** ${rep.score}/100 (Grade ${rep.grade})\n`;
-		md += `- **Summary:** ${rep.counts?.pass || 0} Pass · ${rep.counts?.warn || 0} Warn · ${rep.counts?.fail || 0} Fail\n\n`;
-		md += `## Category Breakdown\n`;
+		md += `- **Overall Score:** ${rep.score}/100 (Grade ${rep.grade})${rep.raw_score !== undefined && rep.raw_score !== rep.score ? ` [Raw: ${rep.raw_score}/100, Capped]` : ''}\n`;
+		md += `- **Summary:** ${rep.counts?.pass || 0} Pass · ${rep.counts?.warn || 0} Warn · ${rep.counts?.fail || 0} Fail · ${rep.counts?.['not-measured'] || 0} Not Measured\n`;
+		if ((rep.score_caps || []).length) {
+			md += `- **Score Caps Applied:** ${rep.score_caps.map((cp) => `${cp.id} (<= ${cp.ceiling}): ${cp.reason}`).join(' | ')}\n`;
+		}
+		md += `\n## Category Breakdown\n`;
 		(rep.categories || []).forEach((c) => {
-			md += `- **${c.name} (${c.weight}%):** ${c.score}/100 (Pass: ${c.pass}, Warn: ${c.warn}, Fail: ${c.fail})\n`;
+			const scTxt = c.score === null || c.score === undefined ? 'Not Measured' : `${c.score}/100`;
+			md += `- **${c.name} (${c.weight}%):** ${scTxt} (Pass: ${c.pass}, Warn: ${c.warn}, Fail: ${c.fail}, Not Measured: ${c['not-measured'] || 0})\n`;
 		});
 		md += `\n## Issues Found (Fail & Warn)\n`;
-		(rep.rules || []).filter((r) => r.status !== 'pass').forEach((r) => {
+		(rep.rules || []).filter((r) => r.status === 'fail' || r.status === 'warn').forEach((r) => {
 			md += `### [${r.status.toUpperCase()}] ${r.title} (\`${r.id}\`)\n`;
 			md += `- **Affected URLs:** ${(r.urls || []).join(', ') || 'Site-wide'}\n`;
 			md += `- **Fix:** ${r.fix}\n\n`;
 		});
+		const unmeasured = (rep.rules || []).filter((r) => r.status === 'not-measured');
+		if (unmeasured.length) {
+			md += `## Unmeasured Checks\n`;
+			unmeasured.forEach((r) => {
+				md += `- ${r.title} (\`${r.id}\`)\n`;
+			});
+		}
 		navigator.clipboard?.writeText(md);
 		const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
 		const a = document.createElement('a');
@@ -3386,6 +3894,7 @@
 			site_id: $('#swa-site-filter').val() || 0,
 			focus_keyword: fk,
 			language: 'en',
+			blog_type: $('#swa-blog-type').val() || '',
 			length: $('#swa-blog-length').val() || 'medium',
 			tone: $('#swa-blog-tone').val() || '',
 			extra_notes: ($('#swa-blog-notes').val() || '').trim()
@@ -3405,7 +3914,9 @@
 					food_guide: 'Cẩm nang Ẩm thực',
 					event_guide: 'Lễ hội & Sự kiện',
 					weather_guide: 'Thời tiết & Mùa đi',
-					activities_guide: 'Hoạt động & Lịch trình'
+					activities_guide: 'Hoạt động & Lịch trình',
+					cruise_port_guide: 'Cruise Port Guide & Shore Excursions',
+					transportation_guide: 'Travel Transportation Guide'
 				};
 				const typeVi = blogTypeLabels[b.blog_type] || 'Hướng dẫn Điểm đến';
 				const needsHtml = Array.isArray(b.reader_needs) && b.reader_needs.length ? b.reader_needs.map((n) => `<li>${escHtml(n)}</li>`).join('') : '';

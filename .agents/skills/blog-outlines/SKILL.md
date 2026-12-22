@@ -1,6 +1,6 @@
 ---
 name: blog-outlines
-description: Bộ phân loại Focus Keyword (6 loại blog) và khung Outline chuẩn cho từng loại (Destination Guide, Ticket Price, Food Guide, Event Guide, Weather Guide, Activities Guide) kèm Quick Facts và quy tắc dữ liệu chuyên biệt.
+description: Bộ phân loại Focus Keyword (8 loại blog) và khung Outline chuẩn cho từng loại (Destination Guide, Ticket Price, Food Guide, Event Guide, Weather Guide, Activities Guide, Cruise Port Guide & Shore Excursions, Travel Transportation Guide) kèm Quick Facts và quy tắc dữ liệu chuyên biệt.
 ---
 
 # Phân Loại Focus Keyword & Outline Theo Loại Blog (`blog-outlines`)
@@ -10,16 +10,18 @@ description: Bộ phân loại Focus Keyword (6 loại blog) và khung Outline c
 ## 1. Phân Loại Focus Keyword Trước Khi Viết
 Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm chỉ ý định** trong Focus Keyword (bỏ qua bổ ngữ tháng/năm/địa điểm):
 
-1. **Ticket Price**: `ticket`, `tickets`, `ticket price`, `entrance fee`, `entry fee`, `admission`, `buy/book tickets` (hoặc `price`/`cost` đi cùng tên điểm tham quan có bán vé).
+0. **Cruise Port Guide & Shore Excursions**: `cruise port`, `shore excursion`, `shore excursions`, `cruise ship`, `cruise terminal`, `port of call`, `cảng tàu biển`.
+1. **Ticket Price**: `ticket`, `tickets`, `ticket price`, `entrance fee`, `entry fee`, `admission`, `buy/book tickets` (hoặc `price`/`cost` đi cùng tên điểm tham quan có bán vé — **không áp dụng** cho vé xe/tàu/phà tuyến di chuyển).
 2. **Event Guide**: `festival`, `fireworks`, `parade`, `ceremony`, `event`, `events`, hoặc tên lễ hội/sự kiện (`Tet`, `Lantern Festival`).
 3. **Food Guide**: Tên món ăn kèm `where to eat`, `best ... in [city]`, `restaurant`, `street food`, `food guide`, hoặc tên món đặc sản (`Cao Lau`, `Bun Bo Hue`).
 4. **Activities Guide**: `things to do`, `what to do`, `activities`, `things to see`, `attractions`, `itinerary`, `1 day / 3 days in`.
 5. **Weather Guide**: `weather`, `climate`, `temperature`, `rainy season`, `dry season`, `monsoon`, `best time to visit`, `[place] in [month/season]`, `what to wear`, `what to pack`.
+5b. **Travel Transportation Guide**: `how to get from`, `getting from`, `by private car / bus / limousine / train / motorbike / easy rider / ferry / speedboat`, `private car / shuttle bus / taxi / airport transfer from`, `airport transfer`, `bus / train / ferry / speedboat ticket(s)`, `[Origin] to [Destination]` (`from ... to ...` hoặc `[Origin] to [Destination] [mode]`), `cách đi từ`, `xe từ`.
 6. **Destination Guide (mặc định)**: Chỉ có tên địa điểm hoặc kèm `vietnam`, `travel guide`, `how to get to`, `where to stay`, `is ... worth visiting`.
 
 ---
 
-## 2. Khung Outline & Quick Facts Theo 6 Loại Blog
+## 2. Khung Outline & Quick Facts Theo 8 Loại Blog
 
 ### 2.1 Destination Guide (Hướng dẫn Điểm đến)
 - **Quick Facts (5 mục)**: `Location`, `Best time to go`, `Duration`, `Est. cost`, `How to get there`.
@@ -86,7 +88,83 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
   6. `6. Costs, Tickets and Getting Around` (bảng Pricing/Logistics)
   7. `7. Suggested Itineraries` (1–3 ngày, sắp xếp hợp lý theo khu vực)
 
-## 3. Quy Tắc Linh Hoạt Khi Áp Dụng
+### 2.7 Cruise Port Guide & Shore Excursions
+- **Quick Facts (5 mục)**: `Port name`, `Distance to main city`, `Docking / Tender type`, `Transport options`, `Recommended port-call buffer`.
+- **Introduction (`overview_html`)**: Mở trực tiếp bằng Focus Keyword ngay câu đầu tiên, đi thẳng vào vị trí cảng tàu biển, các điểm đến chính từ cảng và yếu tố quyết định cho khách tàu biển (khoảng cách, thời gian di chuyển, phương tiện, thời lượng tàu cập bến) trong 3 câu súc tích (`~40–65` từ) chuẩn AI Overview.
+- **Các `<h2>` chính đánh số**:
+  1. `1. Where Is [Cruise Port Name] Located?`
+     - `<h3>`: `[Cruise Port Name] Location and Overview` (quốc gia/tỉnh thành, loại cảng, neo cầu cảng hay tender boat, khoảng cách tới thành phố lớn gần nhất)
+     - `<h3>`: `[Cruise Port Name] vs. [Nearby Cruise Port Name]` (phân biệt các cảng gần/dễ nhầm, vị trí, đường đi, hải trình phù hợp nếu liên quan)
+  2. `2. How Far Is [Cruise Port Name] from Popular Destinations?`
+     - **Bảng so sánh bắt buộc**: `Destination | Approx. Distance | Estimated Drive Time | Main Attractions`
+     - `<h3>`: `[Cruise Port] to [Destination 1 / 2 / 3]` (thêm/bớt theo nhu cầu tìm kiếm thực tế)
+  3. `3. Best Things to Do from [Cruise Port Name]`
+     - `<h3>`: `Explore [Destination / Attraction 1]`, `Discover [Destination / Attraction 2]`, `Visit [Destination / Attraction 3]`, `Explore Nearby Attractions` (nêu điểm nổi bật, lý do hợp với khách tàu biển, thời gian tham quan ước tính)
+  4. `4. How to Choose the Best Shore Excursion from [Cruise Port Name]`
+     - `<h3>`: `[Destination 1] or [Destination 2]: Which Should You Choose?`, `Best Shore Excursions for a Short Port Call`, `Best Shore Excursions for a Full-Day Port Call` *(chỉ đưa so sánh & gợi ý thời gian có cơ sở theo lịch trình/tuyến đường thực tế)*
+  5. `5. Transportation from [Cruise Port Name]`
+     - `<h3>`: `Private Car and Private Shore Excursions`, `Cruise-Line Shore Excursions vs. Private Tours`, `Taxi, Shuttle Bus and Public Transportation` *(chỉ liệt kê phương tiện đã xác nhận có tại cảng)*
+  6. `6. Important Tips for Cruise Passengers Visiting [Destination]`
+     - `<h3>`: `Plan Around Your Cruise Ship's All-Aboard Time`, `Port Pickup and Meeting Arrangements`, `Currency, Documents and Travel Essentials`, `Weather and Seasonal Considerations`
+- **FAQ & Conclusion**:
+  - `7. Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi sát nhất** theo search query & khoảng trống thông tin từ bộ gợi ý: vị trí cảng, phân biệt cảng lân cận, khoảng cách tới điểm chính, hoạt động gần cảng, đi 2 điểm trong 1 ngày, shuttle/taxi, đặt private shore excursion, thời gian quay lại tàu, cách di chuyển tốt nhất).
+  - `8. Conclusion` (tóm tắt điểm đến/excursion, nhấn mạnh chọn lịch trình theo thời gian tàu cập bến & buffer quay lại tàu, kèm CTA phù hợp khám phá shore excursions / private tours).
+
+### 2.8 Travel Transportation Guide
+- **Search Intent & Website Relevance (`seo-content-brief` + `seo-sxo`)**: Xác định đúng intent hỗn hợp (**Informational** về khoảng cách/thời gian/tuyến đường + **Commercial/Comparison** giữa các phương tiện + **Transactional** đặt xe/vé). Chỉ nhấn mạnh phương tiện, dịch vụ đưa đón hoặc điểm dừng tham quan phù hợp với dịch vụ & URL thực tế của website.
+- **Quick Facts (5 mục)**: `Route` (`[Origin] to [Destination]`), `Approx. distance` (km/miles), `Travel time` (phân biệt direct journey time vs sightseeing journey time nếu khác biệt đáng kể), `Transport options` (chỉ liệt kê phương tiện thực sự hoạt động trên tuyến), `Est. cost` (ghi rõ khoảng giá, đơn vị tính theo người hay theo xe và mốc `as of [Month Year]`).
+- **Introduction (`overview_html`)**: Mở trực tiếp bằng Focus Keyword ngay câu đầu tiên, trả lời thẳng cách di chuyển giữa `[Origin]` và `[Destination]`, nêu các phương tiện chính, khoảng cách, thời gian ước tính và gợi ý theo ngân sách/tiện nghi/tính tiện lợi/nhu cầu tham quan (phân biệt ngắn gọn direct transfer vs sightseeing transfer nếu có sự khác biệt đáng kể) trong 3 câu súc tích (`~40–65` từ) chuẩn AI Overview.
+- **Chuẩn GEO, E-E-A-T & `Fact Consistency` (từ `ai-seo` & `claude-seo`)**:
+  - **Self-Contained Answer Blocks**: Đầu các `<h2>` trọng tâm (`1.`, `2.`, `3.`) đặt đoạn trả lời trực diện `40–65` từ có thể trích dẫn độc lập (đủ khoảng cách, thời gian, phương tiện hoạt động, phạm vi giá).
+  - **Zero Fact Contradictions / No Scope Drift**: Khoảng cách (`km/miles`), thời gian chạy thuần túy vs door-to-door, giá theo người vs theo xe, và phương tiện có hoạt động hay không phải **đồng nhất 100%** giữa Quick Facts, Overview, Bảng so sánh, thân bài, Lịch trình, FAQ và Conclusion.
+  - **Nguồn & Mốc cập nhật**: Trích dẫn nguồn đáng tin cậy (hãng vận hành chính thức, đường sắt, mốc khoảng cách đường bộ) kèm mốc `as of [Month Year]` cho giá/lịch trình; thiếu dữ kiện thì ghi `"cần xác nhận"`. Dùng chi tiết vận hành thực tế (điểm đón/trả, hành lý, chặng chuyển tiếp, địa hình/thời tiết) thay vì bịa trải nghiệm `"I/we"`.
+- **Meta, Title & Internal Linking (`quality-gates` + `on-page-and-content`)**:
+  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, nêu tuyến/lựa chọn/kết quả, không trùng H1); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
+  - Chèn **2–4 Internal Link thực tế** với anchor text mô tả tự nhiên tới trang hướng dẫn điểm đến (`[Origin]`/`[Destination]`), dịch vụ xe riêng/transfer hoặc tour dừng chân trên tuyến.
+- **Các `<h2>` chính đánh số** (các `<h3>` con đánh số phân cấp `1.1`, `1.2`, `2.1`, `2.2`...):
+  1. `1. How Far Is [Origin] from [Destination]?` *(mở bằng đoạn GEO 40–65 từ)*
+     - `<h3> 1.1 [Origin] to [Destination] Distance and Travel Time` (khoảng cách đường bộ, thời gian trực tiếp, phân biệt thời gian chạy thuần túy vs door-to-door, tuyến chính & địa hình)
+     - `<h3> 1.2 Main Departure and Arrival Points` (điểm đón/trả phổ biến: trung tâm, khách sạn, sân bay, ga tàu, bến xe và tác động đến khoảng cách/thời gian)
+     - `<h3> 1.3 Factors That Affect Travel Time` (giao thông, thời tiết/mùa, điều kiện đường sá/địa hình, thời gian nghỉ/dừng tham quan, thời gian chờ & chuyển tiếp)
+     - `<h3> 1.4 Direct Transfer vs. Sightseeing Journey` (so sánh thời gian đi thẳng vs kết hợp tham quan, các yếu tố phát sinh thời gian; chỉ ước tính khi có cơ sở thực tế)
+  2. `2. Best Ways to Get from [Origin] to [Destination]` *(mở bằng đoạn GEO 40–65 từ)*
+     - **Bảng so sánh bắt buộc**: `Transport Option | Travel Time | Est. Cost | Comfort | Best For` *(chỉ đưa phương tiện thực sự hoạt động; ghi rõ chặng chuyển tiếp nếu không chạy thẳng; không lấy thời gian 1 chặng đại diện toàn tuyến; ghi rõ đơn vị tính, phạm vi dịch vụ & mốc `as of [Month Year]`; ngay dưới bảng thêm **1–2 câu `Bottom line` verdict** tóm tắt lựa chọn tối ưu theo nhu cầu)*
+     - `<h3> 2.1 [Origin] to [Destination] by Private Car` (điểm đón/trả, tổng thời gian door-to-door, giá theo xe/người, loại xe & hành lý, đưa đón thẳng vs kết hợp tham quan, ưu/nhược, đối tượng phù hợp, lưu ý đặt xe)
+     - `<h3> 2.2 [Origin] to [Destination] by Bus or Limousine` (bến/điểm đón, chạy thẳng hay chuyển tiếp, tổng thời gian, giá vé & cách đặt, quy định hành lý & tiện nghi, ưu/nhược, đối tượng phù hợp)
+     - `<h3> 2.3 [Origin] to [Destination] by Train` (tuyến & ga thực tế, có thẳng hay phải chuyển tiếp, tổng thời gian gồm chờ + chặng nối, hạng vé/giá/cách đặt, ưu/nhược, đối tượng phù hợp)
+     - `<h3> 2.4 [Origin] to [Destination] by Motorbike or Easy Rider` (tuyến & thời gian chạy xe, thuê xe vs tour có người lái, bằng lái & pháp lý, đường sá/thời tiết/an toàn, hạn chế hành lý & đối tượng phù hợp)
+     - *(Lưu ý: Chỉ triển khai `<h3>` và đánh số liên tục `2.1`, `2.2`... cho phương tiện thực sự có dịch vụ trên tuyến; không tạo nội dung cho phương tiện không hoạt động chỉ vì có trong outline mẫu)*
+     - `<h3> 2.x (Tùy chọn) How to Book Transportation from [Origin] to [Destination]` (đơn vị vận hành chính thức/uy tín, thông tin cần xác nhận trước khi đặt, trường hợp nên đặt trước, gợi ý đặt dịch vụ phù hợp website)
+  3. `3. Which Route Should You Take?` *(mở bằng đoạn GEO 40–65 từ)*
+     - `<h3> 3.1 [Route 1] - The Fastest or Most Direct Route` (đặc điểm tuyến, khoảng cách, thời gian, điều kiện đường, ưu/nhược)
+     - `<h3> 3.2 [Route 2] - The Scenic Route` (cảnh quan nổi bật, khoảng cách, thời gian, thời gian phát sinh so với tuyến thẳng, ưu/nhược)
+     - `<h3> 3.3 Route Comparison: Distance, Travel Time and Road Conditions` *(bắt buộc có bảng `Route | Approx. Distance | Estimated Travel Time | Road Conditions | Main Advantages` khi có các lựa chọn tuyến thay thế đáng kể; cùng điểm đi/đến, làm rõ có gồm điểm dừng hay không, nêu đoạn vòng/hạn chế giao thông, kèm **1–2 câu `Bottom line` verdict** dưới bảng)*
+     - `<h3> 3.4 Which Route Is Best for Your Trip?` (ưu tiên nhanh, tham quan chụp ảnh, thời tiết/đường xấu, gia đình/ít thời gian)
+  4. `4. Best Places to Stop Between [Origin] and [Destination]` *(chọn 2–4 điểm dừng thực sự phù hợp Search Intent, sát tuyến & khả thi)*
+     - `<h3> 4.1 [Stop 1]`, `<h3> 4.2 [Stop 2]`, `<h3> 4.3 [Stop 3]` (vị trí chính xác so với tuyến chính, điểm nổi bật, thời gian dừng gợi ý, có cần đi vòng không)
+     - `<h3> 4.4 Optional Detours and Additional Travel Time` (điểm không nằm trực tiếp trên tuyến chính, quãng đường & thời gian phát sinh khi đi vòng, phù hợp đưa đón thẳng hay tour dài; không giới thiệu điểm ngoài tuyến như điểm dừng thuận tiện ngay trên đường)
+  5. `5. Which Is the Best Transportation Option for Your Trip?` *(chỉ giữ nhóm đối tượng thực sự tạo khác biệt lựa chọn trên tuyến; đánh số liên tục `5.1`, `5.2`...; tránh lặp lại khuyến nghị)*
+     - `<h3> 5.1 Best Option for Budget Travelers` (tổng chi phí gồm chặng chuyển tiếp, đánh đổi giá/thời gian/tiện lợi)
+     - `<h3> 5.2 Best Option for Solo Travelers` (phương tiện công cộng/đi chung, linh hoạt đặt chỗ, hành lý, chặng tiếp theo)
+     - `<h3> 5.3 Best Option for Families and Groups` (sức chứa xe, hành lý, thoải mái, linh hoạt, tổng chi phí nhóm)
+     - `<h3> 5.4 Best Option for Scenic Travel` (phương tiện & tuyến có trải nghiệm cảnh quan đáng kể)
+     - `<h3> 5.5 Best Option for a Quick Transfer` (tổng thời gian door-to-door, tần suất, chuyển tiếp & thời gian chờ)
+  6. `6. Suggested [Origin] to [Destination] Travel Itineraries` *(chỉ triển khai khi tuyến đường & thời gian cho phép kết hợp tham quan hợp lý; đánh số liên tục `6.1`, `6.2`...; tổng thời gian phải tính đủ lái xe, tham quan, chuyển tiếp, nghỉ ngơi & khoảng đệm)*
+     - `<h3> 6.1 Direct Transfer - [Estimated Duration]` (giờ khởi hành, tuyến chính, nghỉ ngắn, giờ đến dự kiến)
+     - `<h3> 6.2 Scenic Transfer - [Estimated Duration]` (giờ khởi hành, tuyến cảnh quan, điểm dừng chính & thời lượng từng điểm, giờ đến dự kiến)
+     - `<h3> 6.3 Full-Day Sightseeing Journey` *(chỉ đề xuất khi lịch trình trọn ngày thực tế khả thi; ghi thứ tự, lái xe, tham quan, ăn nghỉ, giờ đến & cảnh báo nếu quá gấp)*
+  7. `7. Practical Tips for Traveling from [Origin] to [Destination]` *(đánh số liên tục `7.1`, `7.2`...)*
+     - `<h3> 7.1 Best Time to Travel` (giờ khởi hành, mùa, thời tiết/giao thông/đường sá, hạn chế tuyến)
+     - `<h3> 7.2 Pickup, Drop-Off and Luggage Arrangements` (điểm đón/trả, sức chứa & giới hạn hành lý, lưu ý hành lý lớn/trẻ em/người cao tuổi)
+     - `<h3> 7.3 Booking Transportation in Advance` (khi nào nên đặt trước, thông tin cần xác nhận trước khi thanh toán, lịch/tình trạng chỗ)
+     - `<h3> 7.4 Travel Documents, Tickets and Booking Conditions` (giấy tờ cần thiết, xác nhận vé, điều kiện hủy/hoàn/đổi nếu đã xác minh)
+     - `<h3> 7.5 Traveling with Children, Elderly Passengers and Extra Luggage` (phương tiện phù hợp, thoải mái/tiếp cận/nghỉ dọc đường, ghế trẻ em/hỗ trợ đặc biệt khi đã xác nhận)
+- **FAQ & Conclusion**:
+  - `Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi sát nhất** theo search query & khoảng trống SERP từ 10 câu gợi ý: cách đi tốt nhất, khoảng cách, thời gian, có tàu/xe thẳng không, chi phí, xe riêng có đáng không, tuyến đẹp nhất, có dừng tham quan trên đường được không, có nên đặt trước không, cách đi từ ga/sân bay tới điểm đến; trả lời ngắn gọn, trực tiếp, không lặp nguyên văn phần chính, đồng nhất tuyệt đối số liệu với thân bài).
+  - `Conclusion` (tóm tắt phương tiện, gợi ý theo ngân sách/tiện nghi/tiện lợi/tham quan, nhấn mạnh tuyến đường/chuyển tiếp/thời gian, thêm CTA dịch vụ vận chuyển/xe riêng/hành trình tham quan đã xác minh; không đưa thêm thông tin mới chưa được kiểm chứng trong bài).
+
+## 3. Quy Tắc Linh Hoạt & Chuẩn Mở Bài Chung
+- **Introduction (`overview_html`) bắt buộc cho cả 8 loại blog**: Mọi bài viết đều phải mở `overview_html` (đúng 3 câu, `~40–65` từ) bằng cách **đi thẳng vào Focus Keyword ngay câu đầu tiên**, trả lời trực diện Search Intent chính của khách để tối ưu **AI Overview** (không rào đón hay dẫn chuyện chung chung).
 - Mục nào không phù hợp với địa điểm hoặc thiếu dữ kiện thì gộp vào mục liền kề hoặc bỏ qua (giữ tối thiểu 5 `<h2>` nội dung chính); không viết thừa cho đủ khung.
 - 5 câu hỏi trong Rank Math FAQ Block luôn nối tiếp số thứ tự sau phần nội dung chính (`{N+1}. Frequently Asked Questions`), sau đó là `{N+2}. Conclusion`.
 

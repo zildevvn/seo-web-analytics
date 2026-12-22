@@ -214,14 +214,41 @@ class SWA_Content {
 			}
 		}
 
-		// Attach incoming internal links count & strip temporary _outbound_paths.
+		// Attach incoming internal links count, detect duplicate Titles / Meta Descriptions, & strip temporary fields.
+		$title_counts = array();
+		$meta_counts  = array();
+		foreach ( $results as $r ) {
+			if ( $r['status'] >= 200 && $r['status'] < 300 ) {
+				$t_key = mb_strtolower( trim( (string) ( $r['title'] ?? '' ) ) );
+				$m_key = mb_strtolower( trim( (string) ( $r['_meta_desc'] ?? '' ) ) );
+				if ( '' !== $t_key ) {
+					$title_counts[ $t_key ] = ( $title_counts[ $t_key ] ?? 0 ) + 1;
+				}
+				if ( '' !== $m_key ) {
+					$meta_counts[ $m_key ] = ( $meta_counts[ $m_key ] ?? 0 ) + 1;
+				}
+			}
+		}
+
 		foreach ( $results as &$res ) {
 			$norm_p                = SWA_Sync::normalize_path( $res['path'] );
 			$res['incoming_links'] = $incoming_count[ $norm_p ] ?? 0;
-			if ( $res['status'] >= 200 && $res['status'] < 300 && 0 === $res['incoming_links'] && '/' !== $norm_p ) {
-				$res['issues'][] = 'Thiếu Incoming Link';
+			if ( $res['status'] >= 200 && $res['status'] < 300 ) {
+				if ( 0 === $res['incoming_links'] && '/' !== $norm_p ) {
+					$res['issues'][] = 'Thiếu Incoming Link';
+				}
+				$t_key = mb_strtolower( trim( (string) ( $res['title'] ?? '' ) ) );
+				$m_key = mb_strtolower( trim( (string) ( $res['_meta_desc'] ?? '' ) ) );
+				if ( '' !== $t_key && ( $title_counts[ $t_key ] ?? 0 ) > 1 ) {
+					$res['duplicate_title'] = true;
+					$res['issues'][]        = 'Trùng Title với URL khác';
+				}
+				if ( '' !== $m_key && ( $meta_counts[ $m_key ] ?? 0 ) > 1 ) {
+					$res['duplicate_meta'] = true;
+					$res['issues'][]       = 'Trùng Meta Desc với URL khác';
+				}
 			}
-			unset( $res['_outbound_paths'] );
+			unset( $res['_outbound_paths'], $res['_meta_desc'] );
 		}
 		unset( $res );
 
@@ -251,44 +278,87 @@ class SWA_Content {
 
 		if ( is_wp_error( $response ) ) {
 			return array(
-				'url'             => $url,
-				'path'            => $path,
-				'status'          => 0,
-				'title'           => '',
-				'title_len'       => 0,
-				'meta_len'        => 0,
-				'h1_count'        => 0,
-				'h2_count'        => 0,
-				'h3_count'        => 0,
-				'word_count'      => 0,
-				'internal_links'  => 0,
-				'incoming_links'  => 0,
-				'has_schema'      => false,
-				'has_cta'         => false,
-				'img_count'       => 0,
-				'semantic_match'  => false,
-				'top_query'       => $top_queries[0] ?? '',
-				'issues'          => array( 'Không thể kết nối: ' . $response->get_error_message() ),
-				'_outbound_paths' => array(),
+				'url'              => $url,
+				'path'             => $path,
+				'status'           => 0,
+				'title'            => '',
+				'title_len'        => 0,
+				'meta_len'         => 0,
+				'h1_count'         => 0,
+				'h2_count'         => 0,
+				'h3_count'         => 0,
+				'word_count'       => 0,
+				'internal_links'   => 0,
+				'incoming_links'   => 0,
+				'has_schema'       => false,
+				'has_cta'          => false,
+				'img_count'        => 0,
+				'imgs_missing_alt' => 0,
+				'semantic_match'   => false,
+				'kw_in_intro'      => false,
+				'has_eeat'         => false,
+				'ai_tells_count'   => 0,
+				'duplicate_title'  => false,
+				'duplicate_meta'   => false,
+				'top_query'        => $top_queries[0] ?? '',
+				'issues'           => array( 'Không thể kết nối: ' . $response->get_error_message() ),
+				'_outbound_paths'  => array(),
+				'_meta_desc'       => '',
 			);
 		}
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
 		$html   = (string) wp_remote_retrieve_body( $response );
 
-		$title          = '';
-		$meta_desc      = '';
-		$h1_text        = '';
-		$h2_text        = '';
-		$h1_count       = 0;
-		$h2_count       = 0;
-		$h3_count       = 0;
-		$word_count     = 0;
-		$internal_links = 0;
-		$img_count      = 0;
-		$outbound_paths = array();
-		$has_schema     = false !== stripos( $html, 'application/ld+json' );
-		$has_cta        = (bool) preg_match( '/(wa\.me|whatsapp\.com|href=["\']tel:|checkout|book-now|booking|<form)/i', $html );
+		// Guard: non-200 or WAF challenge pages must not produce false-positive on-page defects (claude-seo).
+		$is_waf_blocked = in_array( $status, array( 403, 429, 503 ), true ) && preg_match( '/(cf-browser-verification|Just a moment\.\.\.|Attention Required!\s*\|\s*Cloudflare|Access denied|Checking your browser)/i', $html );
+		if ( 0 === $status || $status >= 400 || $is_waf_blocked ) {
+			return array(
+				'url'              => $url,
+				'path'             => $path,
+				'status'           => $status,
+				'title'            => '',
+				'title_len'        => 0,
+				'meta_len'         => 0,
+				'h1_count'         => 0,
+				'h2_count'         => 0,
+				'h3_count'         => 0,
+				'word_count'       => 0,
+				'internal_links'   => 0,
+				'incoming_links'   => 0,
+				'has_schema'       => false,
+				'has_cta'          => false,
+				'img_count'        => 0,
+				'imgs_missing_alt' => 0,
+				'semantic_match'   => false,
+				'kw_in_intro'      => false,
+				'has_eeat'         => false,
+				'ai_tells_count'   => 0,
+				'duplicate_title'  => false,
+				'duplicate_meta'   => false,
+				'top_query'        => $top_queries[0] ?? '',
+				'issues'           => array( $is_waf_blocked ? "Bị chặn WAF/Challenge (HTTP {$status})" : "Lỗi HTTP {$status}" ),
+				'_outbound_paths'  => array(),
+				'_meta_desc'       => '',
+			);
+		}
+
+		$title            = '';
+		$meta_desc        = '';
+		$h1_text          = '';
+		$h2_text          = '';
+		$h1_count         = 0;
+		$h2_count         = 0;
+		$h3_count         = 0;
+		$word_count       = 0;
+		$intro_text       = '';
+		$internal_links   = 0;
+		$img_count        = 0;
+		$imgs_missing_alt = 0;
+		$outbound_paths   = array();
+		$has_schema       = false !== stripos( $html, 'application/ld+json' );
+		$has_cta          = (bool) preg_match( '/(wa\.me|whatsapp\.com|href=["\']tel:|checkout|book-now|booking|<form)/i', $html );
+		$has_eeat         = (bool) preg_match( '/(author|byline|datePublished|dateModified|privacy-policy|chinh-sach|about|lien-he|contact)/i', $html );
 
 		if ( '' !== $html && class_exists( 'DOMDocument' ) ) {
 			libxml_use_internal_errors( true );
@@ -320,16 +390,29 @@ class SWA_Content {
 				$h2_text .= ' ' . trim( $h2_node->textContent );
 			}
 
-			$h3_count  = $dom->getElementsByTagName( 'h3' )->length;
-			$img_count = $dom->getElementsByTagName( 'img' )->length;
+			$h3_count = $dom->getElementsByTagName( 'h3' )->length;
+			$imgs     = $dom->getElementsByTagName( 'img' );
+			foreach ( $imgs as $img_node ) {
+				$w = (string) $img_node->getAttribute( 'width' );
+				$h = (string) $img_node->getAttribute( 'height' );
+				if ( '1' === $w && '1' === $h ) {
+					continue;
+				}
+				++$img_count;
+				if ( ! $img_node->hasAttribute( 'alt' ) ) {
+					++$imgs_missing_alt;
+				}
+			}
 
 			$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
 			foreach ( $dom->getElementsByTagName( 'a' ) as $a ) {
 				$href = trim( (string) $a->getAttribute( 'href' ) );
-				if ( '' === $href || 0 === strpos( $href, '#' ) || 0 === strpos( $href, 'mailto:' ) || 0 === strpos( $href, 'tel:' ) ) {
+				if ( '' === $href || 0 === strpos( $href, '#' ) || 0 === strpos( $href, 'mailto:' ) || 0 === strpos( $href, 'tel:' ) || 0 === stripos( $href, 'javascript:' ) ) {
 					continue;
 				}
-				if ( 0 === strpos( $href, '/' ) || ( '' !== $host && false !== stripos( $href, $host ) ) ) {
+				$href_host = strtolower( (string) wp_parse_url( $href, PHP_URL_HOST ) );
+				$is_rel    = 0 === strpos( $href, '/' ) && 0 !== strpos( $href, '//' );
+				if ( $is_rel || ( '' !== $host && $href_host === $host ) ) {
 					$internal_links++;
 					$outbound_paths[] = SWA_Sync::normalize_path( $href );
 				}
@@ -345,7 +428,9 @@ class SWA_Content {
 			$body_nodes = $dom->getElementsByTagName( 'body' );
 			if ( $body_nodes->length > 0 ) {
 				$text       = preg_replace( '/\s+/u', ' ', trim( $body_nodes->item( 0 )->textContent ) );
-				$word_count = '' !== $text ? count( preg_split( '/\s+/u', $text ) ) : 0;
+				$words_arr  = '' !== $text ? preg_split( '/\s+/u', $text ) : array();
+				$word_count = count( $words_arr );
+				$intro_text = implode( ' ', array_slice( $words_arr, 0, 100 ) );
 			}
 		}
 
@@ -354,7 +439,7 @@ class SWA_Content {
 			if ( '' === $title && preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $m ) ) {
 				$title = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
 			}
-			if ( '' === $meta_desc && preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\'](.*?)["\']/is', $html, $m ) ) {
+			if ( '' === $meta_desc && ( preg_match( '/<meta[^>]+name=["\']description["\'][^>]+content=["\'](.*?)["\']/is', $html, $m ) || preg_match( '/<meta[^>]+content=["\'](.*?)["\'][^>]+name=["\']description["\']/is', $html, $m ) ) ) {
 				$meta_desc = trim( html_entity_decode( $m[1], ENT_QUOTES, 'UTF-8' ) );
 			}
 			if ( 0 === $h1_count && preg_match_all( '/<h1\b[^>]*>(.*?)<\/h1>/is', $html, $m ) ) {
@@ -378,19 +463,37 @@ class SWA_Content {
 			}
 		}
 
-		// Semantic Coverage check: does the top GSC query appear in Title, H1, or H2?
+		// Semantic Coverage check: does the top GSC query appear in Title, H1, or H2, and first 100 words?
 		$top_query      = $top_queries[0] ?? '';
 		$semantic_match = true;
+		$kw_in_intro    = true;
 		if ( '' !== $top_query ) {
 			$haystack = mb_strtolower( $title . ' ' . $h1_text . ' ' . $h2_text );
 			$words    = array_filter( preg_split( '/\s+/u', mb_strtolower( $top_query ) ), static fn( $w ) => mb_strlen( $w ) >= 3 );
 			$matched  = 0;
+			$intro_lo = mb_strtolower( $intro_text );
+			$intro_m  = 0;
 			foreach ( $words as $w ) {
 				if ( false !== mb_strpos( $haystack, $w ) ) {
 					$matched++;
 				}
+				if ( '' !== $intro_lo && false !== mb_strpos( $intro_lo, $w ) ) {
+					$intro_m++;
+				}
 			}
 			$semantic_match = empty( $words ) || ( $matched / count( $words ) ) >= 0.6;
+			$kw_in_intro    = '' === $intro_lo || empty( $words ) || ( $intro_m / count( $words ) ) >= 0.6;
+		}
+
+		// AI writing pattern tells (ai-writing-detection.md).
+		$ai_tells_count = 0;
+		$content_html   = preg_replace( '/<(header|footer|nav)\b[^>]*>.*?<\/\1>/is', ' ', $html );
+		$plain_body     = html_entity_decode( wp_strip_all_tags( (string) $content_html ), ENT_QUOTES, 'UTF-8' );
+		if ( preg_match_all( '/\b(delve|tapestry|testament|rich cultural heritage|enduring legacy|nestled|vibrant|pivotal|underscore)\b/i', $plain_body, $aim ) ) {
+			$ai_tells_count += count( $aim[0] );
+		}
+		if ( substr_count( $plain_body, '—' ) >= 4 ) {
+			$ai_tells_count += 2;
 		}
 
 		$title_len = mb_strlen( $title );
@@ -402,11 +505,20 @@ class SWA_Content {
 		}
 		if ( 0 === $title_len ) {
 			$issues[] = 'Thiếu Title';
+		} elseif ( $title_len < 30 ) {
+			$issues[] = 'Title quá ngắn (<30)';
 		} elseif ( $title_len > 65 ) {
 			$issues[] = 'Title dài (>65)';
 		}
 		if ( 0 === $meta_len ) {
 			$issues[] = 'Thiếu Meta Desc';
+		} elseif ( $meta_len < 70 ) {
+			$issues[] = 'Meta Desc ngắn (<70)';
+		} elseif ( $meta_len > 160 ) {
+			$issues[] = 'Meta Desc dài (>160)';
+		}
+		if ( '' !== $title && '' !== $meta_desc && mb_strtolower( $title ) === mb_strtolower( $meta_desc ) ) {
+			$issues[] = 'Meta Desc trùng lặp Title';
 		}
 		if ( 0 === $h1_count ) {
 			$issues[] = 'Thiếu H1';
@@ -414,13 +526,18 @@ class SWA_Content {
 			$issues[] = "Nhiều H1 ({$h1_count})";
 		}
 		if ( 0 === $h2_count ) {
-			$issues[] = 'Thiếu H2 chia mục';
+			$issues[] = $h3_count > 0 ? 'Nhảy cấp Heading (H1→H3 thiếu H2)' : 'Thiếu H2 chia mục';
 		}
 		if ( $word_count > 0 && $word_count < 400 ) {
 			$issues[] = 'Thin Content (<400 chữ)';
 		}
 		if ( '' !== $top_query && ! $semantic_match ) {
 			$issues[] = 'Thiếu từ khóa chính ở Title/H1/H2';
+		} elseif ( '' !== $top_query && ! $kw_in_intro ) {
+			$issues[] = 'Từ khóa chính chưa xuất hiện trong 100 chữ đầu';
+		}
+		if ( $imgs_missing_alt > 0 ) {
+			$issues[] = "Ảnh thiếu alt ({$imgs_missing_alt})";
 		}
 		if ( ! $has_cta ) {
 			$issues[] = 'Thiếu CTA/Form';
@@ -428,27 +545,42 @@ class SWA_Content {
 		if ( ! $has_schema ) {
 			$issues[] = 'Thiếu Schema';
 		}
+		if ( ! $has_eeat ) {
+			$issues[] = 'Thiếu tín hiệu E-E-A-T';
+		}
+		if ( false !== stripos( $plain_body, 'lorem ipsum' ) ) {
+			$issues[] = 'Có chữ mẫu Lorem ipsum';
+		} elseif ( $ai_tells_count >= 3 ) {
+			$issues[] = "Dấu hiệu văn phong AI ({$ai_tells_count} từ sáo rỗng)";
+		}
 
 		return array(
-			'url'             => $url,
-			'path'            => $path,
-			'status'          => $status,
-			'title'           => $title,
-			'title_len'       => $title_len,
-			'meta_len'        => $meta_len,
-			'h1_count'        => $h1_count,
-			'h2_count'        => $h2_count,
-			'h3_count'        => $h3_count,
-			'word_count'      => $word_count,
-			'internal_links'  => $internal_links,
-			'incoming_links'  => 0,
-			'has_schema'      => $has_schema,
-			'has_cta'         => $has_cta,
-			'img_count'       => $img_count,
-			'semantic_match'  => $semantic_match,
-			'top_query'       => $top_query,
-			'issues'          => $issues,
-			'_outbound_paths' => array_values( array_unique( $outbound_paths ) ),
+			'url'              => $url,
+			'path'             => $path,
+			'status'           => $status,
+			'title'            => $title,
+			'title_len'        => $title_len,
+			'meta_len'         => $meta_len,
+			'h1_count'         => $h1_count,
+			'h2_count'         => $h2_count,
+			'h3_count'         => $h3_count,
+			'word_count'       => $word_count,
+			'internal_links'   => $internal_links,
+			'incoming_links'   => 0,
+			'has_schema'       => $has_schema,
+			'has_cta'          => $has_cta,
+			'img_count'        => $img_count,
+			'imgs_missing_alt' => $imgs_missing_alt,
+			'semantic_match'   => $semantic_match,
+			'kw_in_intro'      => $kw_in_intro,
+			'has_eeat'         => $has_eeat,
+			'ai_tells_count'   => $ai_tells_count,
+			'duplicate_title'  => false,
+			'duplicate_meta'   => false,
+			'top_query'        => $top_query,
+			'issues'           => $issues,
+			'_outbound_paths'  => array_values( array_unique( $outbound_paths ) ),
+			'_meta_desc'       => $meta_desc,
 		);
 	}
 
@@ -1131,12 +1263,7 @@ class SWA_Content {
 			return array();
 		}
 
-		$tokens = array_filter(
-			preg_split( '/[\s\-\/_]+/u', mb_strtolower( $query . ' ' . $target_path ) ),
-			static fn( $t ) => mb_strlen( $t ) >= 3
-		);
-		$tokens = array_values( array_unique( $tokens ) );
-
+		$tokens = self::build_semantic_tokens( $query, $target_path );
 		$scored = array();
 		foreach ( $links as $lk ) {
 			$lk_path = SWA_Sync::normalize_path( (string) $lk->url );
@@ -1181,7 +1308,7 @@ class SWA_Content {
 			$resp       = wp_remote_get( $cand['url'], array( 'timeout' => 5, 'sslverify' => false ) );
 			$linked     = false;
 			$cand_title = '';
-			$placement  = 'Chèn vào đoạn mô tả dịch vụ hoặc mục gợi ý liên quan';
+			$placement  = 'Chèn vào phần Nội dung chính (Content Section) hoặc mục Related Destinations / Recommended Posts — không đặt ở Header/Menu/Footer.';
 			if ( ! is_wp_error( $resp ) && 200 === (int) wp_remote_retrieve_response_code( $resp ) ) {
 				$c_html = (string) wp_remote_retrieve_body( $resp );
 				if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $c_html, $tm ) ) {
@@ -1196,19 +1323,14 @@ class SWA_Content {
 						}
 					}
 				}
-				if ( ! $linked && preg_match_all( '/<p[^>]*>(.*?)<\/p>/is', $c_html, $pm ) ) {
-					foreach ( $pm[1] as $raw_p ) {
-						$pt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_p ), ENT_QUOTES, 'UTF-8' ) ) );
-						if ( mb_strlen( $pt ) >= 45 ) {
-							$p_low = mb_strtolower( $pt );
-							foreach ( $tokens as $tk ) {
-								if ( false !== mb_strpos( $p_low, $tk ) ) {
-									$placement = 'Trong đoạn: "' . mb_substr( $pt, 0, 110 ) . '..."';
-									break 2;
-								}
-							}
-						}
-					}
+				if ( ! $linked ) {
+					$parsed_struct = self::extract_content_structure_for_linking( $c_html );
+					$placement     = self::pick_best_internal_link_placement(
+						$parsed_struct['paragraphs'],
+						$parsed_struct['h2'],
+						$anchor_main,
+						$target_path
+					);
 				}
 			}
 
@@ -1283,25 +1405,9 @@ class SWA_Content {
 				if ( preg_match( '/<title[^>]*>(.*?)<\/title>/is', $html, $tm ) ) {
 					$title = trim( html_entity_decode( wp_strip_all_tags( $tm[1] ), ENT_QUOTES, 'UTF-8' ) );
 				}
-				if ( preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/is', $html, $hm ) ) {
-					foreach ( array_slice( $hm[1], 0, 12 ) as $raw_h2 ) {
-						$h2_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_h2 ), ENT_QUOTES, 'UTF-8' ) ) );
-						if ( '' !== $h2_txt ) {
-							$h2_list[] = $h2_txt;
-						}
-					}
-				}
-				if ( preg_match_all( '/<p[^>]*>(.*?)<\/p>/is', $html, $pm ) ) {
-					foreach ( $pm[1] as $raw_p ) {
-						$p_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_p ), ENT_QUOTES, 'UTF-8' ) ) );
-						if ( mb_strlen( $p_txt ) >= 45 ) {
-							$paragraphs[] = mb_substr( $p_txt, 0, 260 );
-							if ( count( $paragraphs ) >= 12 ) {
-								break;
-							}
-						}
-					}
-				}
+				$parsed_struct = self::extract_content_structure_for_linking( $html );
+				$h2_list       = $parsed_struct['h2'];
+				$paragraphs    = $parsed_struct['paragraphs'];
 				if ( preg_match_all( '/<a[^>]+href=["\']([^"\']+)["\']/is', $html, $am ) ) {
 					foreach ( $am[1] as $href ) {
 						$href = trim( (string) $href );
@@ -1482,26 +1588,13 @@ class SWA_Content {
 			);
 
 			foreach ( $picked_sources as $idx => $src ) {
-				$anchor = $anchor_pool[ $idx % count( $anchor_pool ) ];
-
-				// Find exact paragraph or H2 placement on Source URL.
-				$placement = '';
-				foreach ( $src['paragraphs'] as $p_txt ) {
-					$p_low = mb_strtolower( $p_txt );
-					foreach ( $t_tokens as $tk ) {
-						if ( false !== mb_strpos( $p_low, $tk ) ) {
-							$placement = 'Gắn link ngay trong đoạn: "' . mb_substr( $p_txt, 0, 140 ) . '..."';
-							break 2;
-						}
-					}
-				}
-				if ( '' === $placement ) {
-					if ( ! empty( $src['h2'] ) ) {
-						$placement = 'Chèn 1 câu dẫn tự nhiên ở cuối mục H2 "' . $src['h2'][0] . '" (hoặc cuối bài viết).';
-					} else {
-						$placement = 'Chèn 1 câu dẫn tự nhiên trong phần nội dung chính hoặc mục gợi ý liên quan.';
-					}
-				}
+				$anchor    = $anchor_pool[ $idx % count( $anchor_pool ) ];
+				$placement = self::pick_best_internal_link_placement(
+					$src['paragraphs'] ?? array(),
+					$src['h2'] ?? array(),
+					$tgt['focus_kw'],
+					$tgt['path']
+				);
 
 				$prio    = ( 0 === $tgt['incoming'] && $tgt['impr'] >= 100 ) ? 'P1' : 'P2';
 				$kw_note = $tgt['kw_real'] ? "Focus KW (WP-Admin): '{$tgt['focus_kw']}'" : "Chủ đề URL: '{$tgt['focus_kw']}'";
@@ -1526,15 +1619,21 @@ class SWA_Content {
 			$existing = SWA_DB::get_actions( $site_id );
 			$seen     = array();
 			foreach ( $existing as $ex ) {
-				$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = true;
+				$seen[ md5( strtolower( $ex['priority'] . '|' . $ex['title'] ) ) ] = $ex;
 			}
 			foreach ( $tasks as $tk ) {
 				$k = md5( strtolower( $tk['priority'] . '|' . $tk['title'] ) );
 				if ( isset( $seen[ $k ] ) ) {
+					$ex_row = $seen[ $k ];
+					if ( 'todo' === ( $ex_row['status'] ?? '' ) ) {
+						$tk['id']     = (int) $ex_row['id'];
+						$tk['status'] = 'todo';
+						SWA_DB::save_action( $tk );
+					}
 					continue;
 				}
-				$seen[ $k ]     = true;
-				$tk['status']   = 'todo';
+				$seen[ $k ]   = $tk;
+				$tk['status'] = 'todo';
 				SWA_DB::save_action( $tk );
 				++$created;
 			}
@@ -1544,5 +1643,322 @@ class SWA_Content {
 			'tasks'   => $tasks,
 			'created' => $created,
 		);
+	}
+
+	/**
+	 * Build normalized semantic tokens from a target keyword/query and URL path.
+	 */
+	private static function build_semantic_tokens( string $query, string $path ): array {
+		$stopwords = array(
+			'the', 'and', 'for', 'from', 'with', 'into', 'that', 'this', 'your', 'our',
+			'are', 'was', 'can', 'how', 'what', 'best', 'top', 'all', 'you', 'cua',
+			'cho', 'voi', 'cac', 'nhung', 'trong', 'den', 'tai', 'qua', 'tu', 'va',
+		);
+		$raw    = mb_strtolower( trim( $query . ' ' . str_replace( array( '-', '/', '_' ), ' ', $path ) ) );
+		$parts  = preg_split( '/[\s,\.\;\:\!\?\-\/_]+/u', $raw );
+		$tokens = array();
+		if ( is_array( $parts ) ) {
+			foreach ( $parts as $t ) {
+				$t = trim( $t );
+				if ( mb_strlen( $t ) >= 3 && ! in_array( $t, $stopwords, true ) ) {
+					$tokens[] = $t;
+				}
+			}
+		}
+		return array_values( array_unique( $tokens ) );
+	}
+
+	/**
+	 * Extract clean H2 headings and content paragraphs using DOMDocument/XPath,
+	 * excluding Header, Nav, Footer, Sidebar, Menu, Breadcrumb, Popup/Modal chrome,
+	 * and tagging Content Section vs Related Destinations / Recommended Posts.
+	 */
+	private static function extract_content_structure_for_linking( string $html ): array {
+		$h2_list    = array();
+		$paragraphs = array();
+
+		if ( '' === trim( $html ) ) {
+			return array( 'h2' => $h2_list, 'paragraphs' => $paragraphs );
+		}
+
+		if ( ! class_exists( 'DOMDocument' ) || ! class_exists( 'DOMXPath' ) ) {
+			$cleaned = preg_replace( '#<(header|nav|footer|aside|script|style|noscript|svg|form)\b[^>]*>.*?</\1>#is', ' ', $html );
+			if ( preg_match_all( '/<h2[^>]*>(.*?)<\/h2>/is', (string) $cleaned, $hm ) ) {
+				foreach ( array_slice( $hm[1], 0, 15 ) as $raw_h2 ) {
+					$h2_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_h2 ), ENT_QUOTES, 'UTF-8' ) ) );
+					if ( '' !== $h2_txt ) {
+						$h2_list[] = $h2_txt;
+					}
+				}
+			}
+			if ( preg_match_all( '/<p[^>]*>(.*?)<\/p>/is', (string) $cleaned, $pm ) ) {
+				foreach ( $pm[1] as $raw_p ) {
+					$p_txt = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $raw_p ), ENT_QUOTES, 'UTF-8' ) ) );
+					if ( mb_strlen( $p_txt ) >= 45 && count( preg_split( '/\s+/u', $p_txt ) ) >= 8 ) {
+						$paragraphs[] = array(
+							'text'    => mb_substr( $p_txt, 0, 260 ),
+							'heading' => '',
+							'zone'    => 'content',
+						);
+						if ( count( $paragraphs ) >= 25 ) {
+							break;
+						}
+					}
+				}
+			}
+			return array( 'h2' => $h2_list, 'paragraphs' => $paragraphs );
+		}
+
+		$prev_errors = libxml_use_internal_errors( true );
+		$dom         = new DOMDocument();
+		$encoded     = '<?xml encoding="utf-8" ?>' . $html;
+		$dom->loadHTML( $encoded, LIBXML_NOWARNING | LIBXML_NOERROR );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $prev_errors );
+
+		$xpath = new DOMXPath( $dom );
+
+		// 1. Strip non-content / boilerplate tags & ARIA landmarks.
+		$strip_nodes = $xpath->query(
+			'//*[self::script or self::style or self::noscript or self::svg or self::header or self::nav or self::footer or self::aside or self::form]'
+			. ' | //*[@role="banner" or @role="navigation" or @role="contentinfo" or @role="complementary" or @role="search" or @role="menu" or @role="menubar"]'
+		);
+		$to_remove = array();
+		if ( $strip_nodes ) {
+			foreach ( $strip_nodes as $node ) {
+				$to_remove[] = $node;
+			}
+		}
+
+		// 2. Strip elements whose class or id indicates header/nav/menu/footer/sidebar/popup/breadcrumb.
+		$chrome_pattern = '/(?:^|[\s_-])(header|site-header|masthead|topbar|top-bar|navbar|nav-bar|nav-menu|main-menu|primary-menu|mobile-menu|mega-menu|megamenu|sub-menu|submenu|dropdown-menu|footer|site-footer|colophon|copyright|sidebar|widget-area|breadcrumb|breadcrumbs|cookie|offcanvas|popup|modal|skip-link)(?:$|[\s_-])/i';
+		$attr_nodes     = $xpath->query( '//*[@class or @id]' );
+		if ( $attr_nodes ) {
+			foreach ( $attr_nodes as $node ) {
+				if ( ! ( $node instanceof DOMElement ) ) {
+					continue;
+				}
+				$tag = strtolower( $node->tagName );
+				if ( 'body' === $tag || 'html' === $tag || 'main' === $tag ) {
+					continue;
+				}
+				$cls = (string) $node->getAttribute( 'class' );
+				$nid = (string) $node->getAttribute( 'id' );
+				if ( preg_match( $chrome_pattern, $cls ) || preg_match( $chrome_pattern, $nid ) ) {
+					$to_remove[] = $node;
+				}
+			}
+		}
+
+		foreach ( $to_remove as $rm ) {
+			if ( $rm->parentNode ) {
+				$rm->parentNode->removeChild( $rm );
+			}
+		}
+
+		// 3. Pick main content container if available, otherwise cleaned body.
+		$root       = null;
+		$main_nodes = $xpath->query( '//main | //*[@id="main" or @id="primary" or @id="content"]' );
+		if ( $main_nodes && $main_nodes->length > 0 ) {
+			foreach ( $main_nodes as $candidate ) {
+				if ( mb_strlen( trim( (string) $candidate->textContent ) ) >= 120 ) {
+					$root = $candidate;
+					break;
+				}
+			}
+		}
+		if ( ! $root ) {
+			$body_nodes = $xpath->query( '//body' );
+			$root       = ( $body_nodes && $body_nodes->length > 0 ) ? $body_nodes->item( 0 ) : $dom->documentElement;
+		}
+		if ( ! $root ) {
+			return array( 'h2' => $h2_list, 'paragraphs' => $paragraphs );
+		}
+
+		// 4. Walk H2, H3, and P in document order.
+		$related_pattern = '/(related|recommended|destination|explore|similar|also[\s_-]*like|popular|gợi[\s_-]*ý|liên[\s_-]*quan|điểm[\s_-]*đến)/i';
+		$current_h2      = '';
+		$current_heading = '';
+		$seen_p          = array();
+
+		$nodes = $xpath->query( './/h2 | .//h3 | .//p', $root );
+		if ( $nodes ) {
+			foreach ( $nodes as $node ) {
+				if ( ! ( $node instanceof DOMElement ) ) {
+					continue;
+				}
+				$tag = strtolower( $node->tagName );
+				$txt = trim( preg_replace( '/\s+/u', ' ', html_entity_decode( (string) $node->textContent, ENT_QUOTES, 'UTF-8' ) ) );
+				if ( '' === $txt ) {
+					continue;
+				}
+
+				if ( 'h2' === $tag ) {
+					$current_h2      = $txt;
+					$current_heading = $txt;
+					if ( count( $h2_list ) < 15 && ! in_array( $txt, $h2_list, true ) ) {
+						$h2_list[] = $txt;
+					}
+					continue;
+				}
+				if ( 'h3' === $tag ) {
+					$current_heading = $txt;
+					continue;
+				}
+
+				// Paragraph quality & link-density filters.
+				if ( mb_strlen( $txt ) < 45 ) {
+					continue;
+				}
+				$words = preg_split( '/\s+/u', $txt );
+				if ( ! is_array( $words ) || count( $words ) < 8 ) {
+					continue;
+				}
+				if ( substr_count( $txt, '|' ) >= 2 || substr_count( $txt, '•' ) >= 3 ) {
+					continue;
+				}
+
+				$link_len = 0;
+				$a_nodes  = $xpath->query( './/a', $node );
+				if ( $a_nodes ) {
+					foreach ( $a_nodes as $a_node ) {
+						$link_len += mb_strlen( trim( (string) $a_node->textContent ) );
+					}
+				}
+				if ( $link_len > 0 && ( $link_len / max( 1, mb_strlen( $txt ) ) ) > 0.70 ) {
+					continue;
+				}
+
+				$norm_key = md5( mb_strtolower( $txt ) );
+				if ( isset( $seen_p[ $norm_key ] ) ) {
+					continue;
+				}
+				$seen_p[ $norm_key ] = true;
+
+				// Classify section zone: 'related' vs 'content'.
+				$zone        = 'content';
+				$ctx_hay     = $current_h2 . ' ' . $current_heading;
+				$ancestor    = $node->parentNode;
+				$depth       = 0;
+				while ( $ancestor instanceof DOMElement && $depth < 4 ) {
+					$ctx_hay .= ' ' . $ancestor->getAttribute( 'class' ) . ' ' . $ancestor->getAttribute( 'id' );
+					$ancestor = $ancestor->parentNode;
+					++$depth;
+				}
+				if ( preg_match( $related_pattern, $ctx_hay ) ) {
+					$zone = 'related';
+				}
+
+				$paragraphs[] = array(
+					'text'    => mb_substr( $txt, 0, 260 ),
+					'heading' => $current_heading ?: $current_h2,
+					'zone'    => $zone,
+				);
+				if ( count( $paragraphs ) >= 25 ) {
+					break;
+				}
+			}
+		}
+
+		return array(
+			'h2'         => $h2_list,
+			'paragraphs' => $paragraphs,
+		);
+	}
+
+	/**
+	 * Score extracted content paragraphs by semantic relevance to target query/path
+	 * and return a concrete, non-header/menu placement recommendation.
+	 */
+	private static function pick_best_internal_link_placement( array $paragraphs, array $h2_list, string $target_query, string $target_path ): string {
+		$tokens = self::build_semantic_tokens( $target_query, $target_path );
+		$phrase = mb_strtolower( trim( preg_replace( '/\s+/u', ' ', str_replace( array( '-', '/' ), ' ', $target_query ) ) ) );
+
+		$best_score = 0;
+		$best_item  = null;
+
+		foreach ( $paragraphs as $p_item ) {
+			if ( is_string( $p_item ) ) {
+				$p_txt     = $p_item;
+				$p_heading = '';
+				$p_zone    = 'content';
+			} elseif ( is_array( $p_item ) ) {
+				$p_txt     = (string) ( $p_item['text'] ?? '' );
+				$p_heading = (string) ( $p_item['heading'] ?? '' );
+				$p_zone    = (string) ( $p_item['zone'] ?? 'content' );
+			} else {
+				continue;
+			}
+
+			if ( mb_strlen( $p_txt ) < 45 ) {
+				continue;
+			}
+			$p_low = mb_strtolower( $p_txt );
+
+			$token_hits = 0;
+			foreach ( $tokens as $tk ) {
+				if ( false !== mb_strpos( $p_low, $tk ) ) {
+					++$token_hits;
+				}
+			}
+			$phrase_hit = ( '' !== $phrase && mb_strlen( $phrase ) >= 4 && false !== mb_strpos( $p_low, $phrase ) );
+
+			// Never recommend a paragraph that has zero semantic overlap with target.
+			if ( 0 === $token_hits && ! $phrase_hit ) {
+				continue;
+			}
+
+			$score  = $phrase_hit ? 25 : 0;
+			$score += $token_hits * 8;
+			if ( $token_hits >= 2 ) {
+				$score += 10;
+			}
+			$score += ( 'related' === $p_zone ) ? 12 : 8;
+			if ( mb_strlen( $p_txt ) >= 90 ) {
+				$score += 4;
+			}
+
+			if ( $score > $best_score ) {
+				$best_score = $score;
+				$best_item  = array(
+					'text'    => $p_txt,
+					'heading' => $p_heading,
+					'zone'    => $p_zone,
+				);
+			}
+		}
+
+		if ( $best_item && $best_score >= 16 ) {
+			$zone_label = ( 'related' === $best_item['zone'] ) ? 'Related Destinations / Recommended Posts' : 'Content Section';
+			$snippet    = mb_substr( $best_item['text'], 0, 140 );
+			if ( '' !== $best_item['heading'] ) {
+				return 'Trong mục "' . $best_item['heading'] . '" (' . $zone_label . '), gắn link vào đoạn: "' . $snippet . '..."';
+			}
+			return 'Gắn link ngay trong đoạn (' . $zone_label . '): "' . $snippet . '..."';
+		}
+
+		// Fallback to a relevant content H2 (never Header/Footer/Navigation/Menu).
+		$priority_h2 = '';
+		$related_rx  = '/(related|recommended|destination|explore|popular|tour|guide|gợi\s*ý|liên\s*quan|điểm\s*đến)/iu';
+		foreach ( $h2_list as $h2 ) {
+			$h2_low = mb_strtolower( $h2 );
+			foreach ( $tokens as $tk ) {
+				if ( false !== mb_strpos( $h2_low, $tk ) ) {
+					$priority_h2 = $h2;
+					break 2;
+				}
+			}
+			if ( '' === $priority_h2 && preg_match( $related_rx, $h2 ) ) {
+				$priority_h2 = $h2;
+			}
+		}
+		if ( '' === $priority_h2 && ! empty( $h2_list ) ) {
+			$priority_h2 = (string) $h2_list[0];
+		}
+
+		if ( '' !== $priority_h2 ) {
+			return 'Chèn 1 câu dẫn tự nhiên ở cuối mục H2 "' . $priority_h2 . '" (thuộc Content Section / Related Destinations — không đặt ở Header/Menu/Footer).';
+		}
+		return 'Chèn 1 câu dẫn tự nhiên trong phần Nội dung chính (Content Section) hoặc mục Related Destinations / Recommended Posts — không đặt ở Header/Menu/Footer.';
 	}
 }

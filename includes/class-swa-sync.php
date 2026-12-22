@@ -70,6 +70,11 @@ class SWA_Sync
 	 */
 	public static function sync_site(int $site_id, int $days = 60)
 	{
+		if (function_exists('set_time_limit')) {
+			@set_time_limit(300);
+		}
+		$sync_started = microtime(true);
+
 		$ga4_property = (string) get_post_meta($site_id, '_swa_ga4_property_id', true);
 		$gsc_site_url = (string) get_post_meta($site_id, '_swa_gsc_site_url', true);
 
@@ -214,7 +219,7 @@ class SWA_Sync
 			if (!empty($b_warns)) {
 				$errors = array_merge($errors, $b_warns);
 			}
-			if (1 !== $period_days) {
+			if (1 !== $period_days && (microtime(true) - $sync_started) < 45.0) {
 				self::sync_ga4_behavior($site_id, $token, $ga4_property, 1);
 			}
 		}
@@ -228,7 +233,8 @@ class SWA_Sync
 		}
 
 		// 5. Auto-generate/refresh P1-P4 Action Plan tasks (deduplicated).
-		self::auto_generate_actions($site_id, $period_days);
+		$action_budget = (microtime(true) - $sync_started) > 60.0 ? 0.0 : 15.0;
+		self::auto_generate_actions($site_id, $period_days, $action_budget);
 
 		// 6. Evaluate post-fix status of all completed ('done') tasks against fresh GSC/GA4 data.
 		$post_fix_report = self::evaluate_fixed_tasks_report($site_id, $period_days);
@@ -684,7 +690,7 @@ class SWA_Sync
 	/**
 	 * Auto-synthesize P1-P4 SEO Action Plan tasks from Landing Pages & Queries (deduplicated).
 	 */
-	public static function auto_generate_actions(int $site_id = 0, int $days = 28): int
+	public static function auto_generate_actions(int $site_id = 0, int $days = 28, float $crawl_budget_seconds = 15.0): int
 	{
 		$end_date = gmdate('Y-m-d', strtotime('-1 day'));
 		$start_date = gmdate('Y-m-d', strtotime('-' . $days . ' days'));
@@ -751,14 +757,14 @@ class SWA_Sync
 		);
 
 		if (function_exists('set_time_limit')) {
-			@set_time_limit(120);
+			@set_time_limit(300);
 		}
 		$created = 0;
 		$crawl_cache = array();
-		$gemini_calls = 0;
+		$gemini_calls = $crawl_budget_seconds <= 0.0 ? 99 : 0;
 		$action_budget_start = microtime(true);
 		$touched_ids = array();
-		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls, $action_budget_start): bool {
+		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls, $action_budget_start, $crawl_budget_seconds): bool {
 			$norm_u = !empty($task['target_url']) ? self::normalize_path($task['target_url']) : '';
 			$key = md5(strtolower($task['priority'] . '|' . $norm_u . '|' . trim((string) ($task['target_query'] ?? ''))));
 			$is_cro_tk = false !== mb_strpos((string) ($task['title'] ?? ''), '[CRO/SXO]');
@@ -777,12 +783,15 @@ class SWA_Sync
 				unset($task['_force_kw_fix']);
 				if (('todo' === $ex['status'] || (($force_kw_fix || $missing_rc_fix) && !in_array($ex['status'], array('done', 'closed'), true))) && !empty($ex['id'])) {
 					if (!empty($task['target_url'])) {
-						if ((microtime(true) - $action_budget_start) >= 22.0) {
+						$budget_exceeded = ($crawl_budget_seconds <= 0.0) || ((microtime(true) - $action_budget_start) >= $crawl_budget_seconds);
+						if ($budget_exceeded) {
 							$gemini_calls = 99;
 						}
-						$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
-						$task['cause'] = $rc_res['cause'];
-						$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
+						if (!$budget_exceeded || isset($crawl_cache[self::normalize_path($task['target_url'])])) {
+							$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls, $budget_exceeded);
+							$task['cause'] = $rc_res['cause'];
+							$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
+						}
 					}
 					$task['id'] = (int) $ex['id'];
 					$task['site_id'] = (int) ($ex['site_id'] ?? $site_id);
@@ -796,10 +805,11 @@ class SWA_Sync
 			unset($task['_force_kw_fix']);
 
 			if (!empty($task['target_url'])) {
-				if ((microtime(true) - $action_budget_start) >= 22.0) {
+				$budget_exceeded = ($crawl_budget_seconds <= 0.0) || ((microtime(true) - $action_budget_start) >= $crawl_budget_seconds);
+				if ($budget_exceeded) {
 					$gemini_calls = 99;
 				}
-				$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
+				$rc_res = self::verify_root_cause_with_crawl($site_id, $task, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls, $budget_exceeded);
 				$task['cause'] = $rc_res['cause'];
 				$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
 			}
@@ -958,7 +968,8 @@ class SWA_Sync
 			$is_p2_conv_gap  = !$is_p1_bofu_zero && !$is_utility && $counts['p2_conv'] < 4 && ('D' === $cls['code'] || ($sessions >= 15 && 0 === $key_events && ($has_comm || $is_bofu_page)));
 
 			if ($is_p1_bofu_zero || $is_p2_conv_gap) {
-					if (!isset($crawl_cache[$link_path]) && !empty($row['url'])) {
+					$budget_ok = ($crawl_budget_seconds > 0.0) && ((microtime(true) - $action_budget_start) < $crawl_budget_seconds);
+					if (!isset($crawl_cache[$link_path]) && !empty($row['url']) && $budget_ok) {
 						$crawl_cache[$link_path] = self::crawl_url_diagnostics((string) $row['url'], (string) ($row['primary_keyword'] ?? ''));
 					}
 					$cro_crawl = $crawl_cache[$link_path] ?? array();
@@ -1101,7 +1112,8 @@ class SWA_Sync
 				continue;
 			}
 			if (!isset($crawl_cache[$row_path])) {
-				if ($freshness_budget <= 0) {
+				$budget_ok = ($crawl_budget_seconds > 0.0) && ((microtime(true) - $action_budget_start) < $crawl_budget_seconds);
+				if ($freshness_budget <= 0 || !$budget_ok) {
 					continue;
 				}
 				--$freshness_budget;
@@ -1388,7 +1400,7 @@ class SWA_Sync
 				continue;
 			}
 
-			if ((microtime(true) - $action_budget_start) >= 18.0) {
+			if ($crawl_budget_seconds <= 0.0 || (microtime(true) - $action_budget_start) >= $crawl_budget_seconds) {
 				break;
 			}
 			$rc_res = self::verify_root_cause_with_crawl($site_id, $ex_row, $links_by_path, $queries_by_path, $query_pages, $crawl_cache, $gemini_calls);
@@ -1743,7 +1755,7 @@ class SWA_Sync
 			$resp     = wp_remote_get(
 				$endpoint,
 				array(
-					'timeout'   => 15,
+					'timeout'   => 10,
 					'sslverify' => false,
 					'headers'   => array(
 						'Authorization' => 'Basic ' . base64_encode( $wp_user . ':' . $wp_pass ),
@@ -2321,7 +2333,8 @@ class SWA_Sync
 		array $queries_by_path,
 		array $query_pages,
 		array &$crawl_cache,
-		int &$gemini_calls
+		int &$gemini_calls,
+		bool $skip_crawl = false
 	): array {
 		$url        = (string) ( $task['target_url'] ?? '' );
 		$norm_p     = self::normalize_path( $url );
@@ -2331,30 +2344,68 @@ class SWA_Sync
 		$first_q    = trim( explode( ',', $target_q )[0] ?? '' );
 		$is_utility = (bool) preg_match( '#^/(contact|lien-he|about|gioi-thieu|privacy|chinh-sach|terms|dieu-khoan|cart|checkout|my-account)/?$#i', $norm_p );
 
-		// 1. Live HTML & Technical Crawl (cached per URL in this run).
-		if ( ! isset( $crawl_cache[ $norm_p ] ) ) {
-			$crawl_cache[ $norm_p ] = self::crawl_url_diagnostics( $url, $focus_kw );
-		}
-		$crawl = $crawl_cache[ $norm_p ];
-
-		// 2. Gather GSC + GA4 + Keyword Mapping evidence.
-		$impr     = (int) ( $lp['curr_impressions'] ?? 0 );
-		$clicks   = (int) ( $lp['curr_clicks'] ?? 0 );
-		$ctr      = $impr > 0 ? round( ( $clicks / $impr ) * 100, 2 ) : 0.0;
-		$pos      = round( (float) ( $lp['curr_position'] ?? 0 ), 1 );
-		$sessions = (int) ( $lp['curr_sessions'] ?? 0 );
-		$key_ev   = (int) ( $lp['curr_key_events'] ?? 0 );
-		$km       = '' !== $first_q ? self::evaluate_keyword_mapping( $first_q, $url, $links_by_path ) : null;
-
+		// 1. Check transient cache before performing any live HTML crawl or Gemini call.
+		$impr      = (int) ( $lp['curr_impressions'] ?? 0 );
+		$clicks    = (int) ( $lp['curr_clicks'] ?? 0 );
+		$ctr       = $impr > 0 ? round( ( $clicks / $impr ) * 100, 2 ) : 0.0;
+		$pos       = round( (float) ( $lp['curr_position'] ?? 0 ), 1 );
+		$sessions  = (int) ( $lp['curr_sessions'] ?? 0 );
+		$key_ev    = (int) ( $lp['curr_key_events'] ?? 0 );
 		$cache_key = 'swa_rc5_' . md5( $url . '|' . $target_q . '|' . ( $task['title'] ?? '' ) . '|' . $focus_kw . '|' . $key_ev );
 		$cached_rc = get_transient( $cache_key );
 		if ( is_array( $cached_rc ) && isset( $cached_rc['cause'], $cached_rc['solution'] ) ) {
 			return $cached_rc;
 		}
 
-		// 3. Call Gemini AI (capped at 3 live calls per Sync Now with 8s timeout to prevent 504 gateway timeouts).
+		// 2. Live HTML & Technical Crawl (cached per URL in this run).
+		if ( ! isset( $crawl_cache[ $norm_p ] ) ) {
+			if ( $skip_crawl ) {
+				$crawl = array(
+					'crawl_skipped'         => true,
+					'http_status'           => 0,
+					'noindex'               => false,
+					'meta_robots'           => '',
+					'x_robots'              => '',
+					'canonical_ok'          => false,
+					'canonical_target'      => '',
+					'html_over_2mb'         => false,
+					'title_len'             => 0,
+					'meta_len'              => 0,
+					'meta_echoes_title'     => false,
+					'h1_count'              => 0,
+					'h2_count'              => 0,
+					'word_count'            => 0,
+					'is_thin_content'       => false,
+					'imgs_missing_alt'      => 0,
+					'kw_in_title'           => false,
+					'kw_in_h1'              => false,
+					'outdated_years'        => array(),
+					'is_outdated_year'      => false,
+					'has_faq_schema'        => false,
+					'has_faq_section'       => false,
+					'missing_faq'           => false,
+					'cta_count'             => 0,
+					'has_above_fold_cta'    => false,
+					'has_whatsapp_or_chat'  => false,
+					'has_booking_form'      => false,
+					'has_pricing_info'      => false,
+					'has_trust_signals'     => false,
+					'has_commercial_schema' => false,
+				);
+			} else {
+				$crawl_cache[ $norm_p ] = self::crawl_url_diagnostics( $url, $focus_kw );
+				$crawl                  = $crawl_cache[ $norm_p ];
+			}
+		} else {
+			$crawl = $crawl_cache[ $norm_p ];
+		}
+
+		// 3. Gather Keyword Mapping evidence.
+		$km = '' !== $first_q ? self::evaluate_keyword_mapping( $first_q, $url, $links_by_path ) : null;
+
+		// 3. Call Gemini AI (capped at 2 live calls per Sync Now with 6s timeout to prevent gateway/PHP timeouts).
 		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
-		if ( '' !== $gemini_key && $gemini_calls < 3 ) {
+		if ( '' !== $gemini_key && $gemini_calls < 2 ) {
 			++$gemini_calls;
 			$prompt = "You are a strict, evidence-based Technical, Content & SXO/Conversion SEO Auditor.\n"
 				. "TASK: Analyze the issue below and return a 4-part diagnosis + concrete aligned fix steps in VIETNAMESE.\n"
@@ -2380,11 +2431,11 @@ class SWA_Sync
 				. "  \"solution_steps\": [\"Bước 1 cụ thể xử lý nguyên nhân gốc...\", \"Bước 2...\"]\n"
 				. '}';
 
-			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
+			$endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=' . rawurlencode( $gemini_key );
 			$api_resp = wp_remote_post(
 				$endpoint,
 				array(
-					'timeout' => 8,
+					'timeout' => 6,
 					'headers' => array( 'Content-Type' => 'application/json' ),
 					'body'    => wp_json_encode(
 						array(
@@ -2439,7 +2490,7 @@ class SWA_Sync
 			$verified_fixes[]  = $fix_item;
 		};
 
-		if ( $crawl['http_status'] >= 400 || 0 === $crawl['http_status'] ) {
+		if ( empty( $crawl['crawl_skipped'] ) && ( $crawl['http_status'] >= 400 || 0 === $crawl['http_status'] ) ) {
 			$http_st = (int) $crawl['http_status'];
 			$fix_msg = ( 404 === $http_st || 410 === $http_st )
 				? "Khôi phục URL bị lỗi HTTP {$http_st} hoặc thiết lập Redirect 301 sang trang cùng chủ đề gần nhất (Rank Math Redirections)"
@@ -2641,7 +2692,9 @@ class SWA_Sync
 			'cause'    => $formatted,
 			'solution' => $sol_str,
 		);
-		set_transient( $cache_key, $result, 2 * HOUR_IN_SECONDS );
+		if ( empty( $crawl['crawl_skipped'] ) ) {
+			set_transient( $cache_key, $result, 2 * HOUR_IN_SECONDS );
+		}
 		return $result;
 	}
 
@@ -2842,7 +2895,7 @@ class SWA_Sync
 		$resp = wp_remote_get(
 			$url,
 			array(
-				'timeout'     => 6,
+				'timeout'     => 4,
 				'redirection' => 2,
 				'sslverify'   => false,
 				'headers'     => array( 'User-Agent' => 'Mozilla/5.0 (compatible; SWA-RootCause/1.0)' ),
