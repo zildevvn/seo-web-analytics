@@ -511,7 +511,7 @@ class SWA_GA4_Client {
 					'fieldName'    => 'eventName',
 					'stringFilter' => array(
 						'matchType'     => 'PARTIAL_REGEXP',
-						'value'         => '(whatsapp|wa[._-]?me|tawk|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)',
+						'value'         => '(whatsapp|wa[._-]?me|tawk|gravity|booking_tour_car|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)',
 						'caseSensitive' => false,
 					),
 				),

@@ -448,7 +448,7 @@ class SWA_Admin
 
 					<div class="swa-section-head">
 						<h3 class="swa-section-label">
-							<?php esc_html_e('Sự kiện Tương tác GA4 (CTA, WhatsApp, Tawk.to, Form — SEO & Tất cả nguồn đến hôm nay)', 'seo-web-analytics'); ?>
+							<?php esc_html_e('Sự kiện Tương tác GA4 (Đặt Tours / Cars, WhatsApp, Tawk.to, Gravity Form — SEO & Tất cả nguồn đến hôm nay)', 'seo-web-analytics'); ?>
 						</h3>
 					</div>
 					<div class="swa-kpi-grid" id="swa-ga4-cta-kpis"></div>
@@ -482,8 +482,8 @@ class SWA_Admin
 								<button type="button" class="swa-pill is-active" data-ctacat="ALL">Tất cả</button>
 								<button type="button" class="swa-pill" data-ctacat="WhatsApp">WhatsApp / Chat</button>
 								<button type="button" class="swa-pill" data-ctacat="Tawk.to">Tawk.to</button>
-								<button type="button" class="swa-pill" data-ctacat="Form">Form / Lead</button>
-								<button type="button" class="swa-pill" data-ctacat="CTA">Đặt tour / CTA</button>
+								<button type="button" class="swa-pill" data-ctacat="Form">Gravity Form</button>
+								<button type="button" class="swa-pill" data-ctacat="Đặt Tours / Cars">Đặt Tours / Cars</button>
 							</div>
 						</div>
 						<div class="swa-table-responsive" style="max-height:360px;overflow:auto;">
@@ -2703,6 +2703,8 @@ class SWA_Admin
 		$devices_agg = array();
 		$events_agg = array();
 		$all_events_agg = array();
+		$prev_events_agg = array();
+		$prev_all_events_agg = array();
 		$page_events_agg = array();
 		$cta_page_events_agg = array();
 		foreach ($behavior_sites as $bs_id) {
@@ -2763,6 +2765,40 @@ class SWA_Admin
 				$all_events_agg[$aename]['event_count'] += (int) ($aev['event_count'] ?? 0);
 				$all_events_agg[$aename]['users'] += (int) ($aev['users'] ?? 0);
 				$all_events_agg[$aename]['key_events'] += (int) ($aev['key_events'] ?? 0);
+			}
+			foreach ($dec_b['prev_events'] ?? array() as $pev) {
+				$pename = (string) ($pev['event_name'] ?? '');
+				if ('' === $pename) {
+					continue;
+				}
+				if (!isset($prev_events_agg[$pename])) {
+					$prev_events_agg[$pename] = array(
+						'event_name' => $pename,
+						'event_count' => 0,
+						'users' => 0,
+						'key_events' => 0,
+					);
+				}
+				$prev_events_agg[$pename]['event_count'] += (int) ($pev['event_count'] ?? 0);
+				$prev_events_agg[$pename]['users'] += (int) ($pev['users'] ?? 0);
+				$prev_events_agg[$pename]['key_events'] += (int) ($pev['key_events'] ?? 0);
+			}
+			foreach ($dec_b['prev_all_events'] ?? array() as $paev) {
+				$paename = (string) ($paev['event_name'] ?? '');
+				if ('' === $paename) {
+					continue;
+				}
+				if (!isset($prev_all_events_agg[$paename])) {
+					$prev_all_events_agg[$paename] = array(
+						'event_name' => $paename,
+						'event_count' => 0,
+						'users' => 0,
+						'key_events' => 0,
+					);
+				}
+				$prev_all_events_agg[$paename]['event_count'] += (int) ($paev['event_count'] ?? 0);
+				$prev_all_events_agg[$paename]['users'] += (int) ($paev['users'] ?? 0);
+				$prev_all_events_agg[$paename]['key_events'] += (int) ($paev['key_events'] ?? 0);
 			}
 			foreach ($dec_b['page_events'] ?? array() as $pe) {
 				$pp = (string) ($pe['page_path'] ?? '/');
@@ -2981,6 +3017,8 @@ class SWA_Admin
 					'devices' => $devices_out,
 					'events' => array_slice($events_out, 0, 25),
 					'all_events' => array_slice(array_values($all_events_agg), 0, 50),
+					'prev_events' => array_slice(array_values($prev_events_agg), 0, 50),
+					'prev_all_events' => array_slice(array_values($prev_all_events_agg), 0, 50),
 				),
 				'conversion_breakdown' => array_slice($page_events_out, 0, 40),
 				'cta_page_events' => array_slice($cta_page_events_out, 0, 80),

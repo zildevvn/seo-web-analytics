@@ -1427,6 +1427,8 @@ class SWA_Sync
 	{
 		$end_date = 'today';
 		$start_date = 1 === $period_days ? 'today' : gmdate('Y-m-d', strtotime('-' . $period_days . ' days'));
+		$prev_end_date = 1 === $period_days ? 'yesterday' : gmdate('Y-m-d', strtotime('-' . ($period_days + 1) . ' days'));
+		$prev_start_date = 1 === $period_days ? 'yesterday' : gmdate('Y-m-d', strtotime('-' . ($period_days * 2) . ' days'));
 		$warns = array();
 
 		$devices = SWA_GA4_Client::run_organic_report($token, $ga4_property, $start_date, $end_date, array('deviceCategory'), 20);
@@ -1441,6 +1443,8 @@ class SWA_Sync
 		if (is_wp_error($all_events)) {
 			$warns[] = 'GA4 All Events: ' . $all_events->get_error_message();
 		}
+		$prev_events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $prev_start_date, $prev_end_date, 100, true);
+		$prev_all_events = SWA_GA4_Client::run_organic_events_report($token, $ga4_property, $prev_start_date, $prev_end_date, 100, false);
 		$rt_events = SWA_GA4_Client::run_realtime_events_report($token, $ga4_property, 100);
 		$page_events = SWA_GA4_Client::run_page_key_events_report($token, $ga4_property, $start_date, $end_date, 100);
 		$cta_page_events = SWA_GA4_Client::run_page_cta_events_report($token, $ga4_property, $start_date, $end_date, 150);
@@ -1472,6 +1476,8 @@ class SWA_Sync
 			'devices' => is_wp_error($devices) ? array() : $devices,
 			'events' => is_wp_error($events) ? array() : $events,
 			'all_events' => array_values($merged_all),
+			'prev_events' => is_wp_error($prev_events) ? array() : $prev_events,
+			'prev_all_events' => is_wp_error($prev_all_events) ? array() : $prev_all_events,
 			'page_events' => is_wp_error($page_events) ? array() : $page_events,
 			'cta_page_events' => is_wp_error($cta_page_events) ? array() : $cta_page_events,
 		);

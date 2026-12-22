@@ -102,7 +102,12 @@
 			updatePriorityCounts(data.priority_counts || {});
 			renderActionsTable();
 			renderPostFixReport(data.post_fix_report || {});
-			renderGa4CtaOverviewKPIs(data.behavior?.events || [], data.behavior?.all_events || []);
+			renderGa4CtaOverviewKPIs(
+				data.behavior?.events || [],
+				data.behavior?.all_events || [],
+				data.behavior?.prev_events || [],
+				data.behavior?.prev_all_events || []
+			);
 			renderBehaviorTab(data.behavior || {});
 			renderContentTab(data.content_performance || {}, data.content_clusters || [], data.content_audit || [], data.content_audit_at || '');
 			renderTechnicalTab(data.technical_audit || {}, data.annotations || []);
@@ -163,10 +168,12 @@
 			phone_call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
 			phone_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
 			call_click: { label: 'Bấm nút Gọi điện', cat: 'Gọi điện', isCta: true },
+			submit_booking_tour_car: { label: 'Đặt Tours / Cars', cat: 'Đặt Tours / Cars', isCta: true },
 			booking_submit: { label: 'Gửi đơn Đặt tour', cat: 'Đặt tour', isCta: true },
 			begin_checkout: { label: 'Bắt đầu đặt tour (Checkout)', cat: 'Đặt tour', isCta: true },
 			purchase: { label: 'Hoàn tất đặt tour', cat: 'Đặt tour', isCta: true },
 			contact_form_submit: { label: 'Gửi Form liên hệ', cat: 'Form', isCta: true },
+			submit_gravity_form: { label: 'Gửi Gravity Form', cat: 'Form', isCta: true },
 			form_submit: { label: 'Gửi Form trên web', cat: 'Form', isCta: true },
 			generate_lead: { label: 'Tạo Lead (Chuyển đổi)', cat: 'Form', isCta: true },
 			cta_click: { label: 'Bấm nút CTA', cat: 'CTA', isCta: true },
@@ -178,12 +185,14 @@
 			user_engagement: { label: 'Tương tác phiên (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false },
 			scroll: { label: 'Cuộn trang 90% (GA4 mặc định)', cat: 'Mặc định GA4', isCta: false }
 		};
-		const catTotals = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt tour': 0, 'CTA': 0 };
-		const catKeyEvents = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt tour': 0, 'CTA': 0 };
-		const catEventNames = { 'WhatsApp': [], 'Tawk.to': [], 'Gọi điện': [], 'Form': [], 'Đặt tour': [], 'CTA': [] };
+		const catTotals = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt Tours / Cars': 0, 'Đặt tour': 0, 'CTA': 0 };
+		const catKeyEvents = { 'WhatsApp': 0, 'Tawk.to': 0, 'Gọi điện': 0, 'Form': 0, 'Đặt Tours / Cars': 0, 'Đặt tour': 0, 'CTA': 0 };
+		const catEventNames = { 'WhatsApp': [], 'Tawk.to': [], 'Gọi điện': [], 'Form': [], 'Đặt Tours / Cars': [], 'Đặt tour': [], 'CTA': [] };
 		const waRegex = /(whatsapp|wa[._-]?me)/i;
 		const tawkRegex = /tawk/i;
-		const ctaRegex = /(whatsapp|tawk|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)/i;
+		const formRegex = /(gravity|form_submit|contact_form|generate_lead)/i;
+		const bookingTourCarRegex = /booking_tour_car/i;
+		const ctaRegex = /(whatsapp|tawk|gravity|booking_tour_car|phone|call|tel|cta|form_submit|lead|book|checkout|purchase|contact)/i;
 
 		const mappedEvents = (Array.isArray(events) ? events : []).map((ev) => {
 			let meta = eventCatalog[ev.event_name];
@@ -193,6 +202,10 @@
 					meta = { label: `Click WhatsApp (${ename})`, cat: 'WhatsApp', isCta: true };
 				} else if (tawkRegex.test(ename)) {
 					meta = { label: `Click Tawk.to (${ename})`, cat: 'Tawk.to', isCta: true };
+				} else if (formRegex.test(ename)) {
+					meta = { label: `Gửi Form (${ename})`, cat: 'Form', isCta: true };
+				} else if (bookingTourCarRegex.test(ename)) {
+					meta = { label: `Đặt Tours / Cars (${ename})`, cat: 'Đặt Tours / Cars', isCta: true };
 				} else {
 					const isCta = ctaRegex.test(ename) || Number(ev.key_events || 0) > 0;
 					meta = { label: ename, cat: isCta ? 'CTA' : 'Khác', isCta };
@@ -210,28 +223,32 @@
 		return { catTotals, catKeyEvents, catEventNames, mappedEvents };
 	};
 
-	const renderGa4CtaOverviewKPIs = (events = [], allEvents = []) => {
+	const renderGa4CtaOverviewKPIs = (events = [], allEvents = [], prevEvents = [], prevAllEvents = []) => {
 		const $grid = $('#swa-ga4-cta-kpis');
 		if (!$grid.length) return;
 		const org = classifyGa4Events(events);
 		const all = classifyGa4Events(allEvents);
+		const prevOrg = classifyGa4Events(prevEvents);
+		const prevAll = classifyGa4Events(prevAllEvents);
 
-		const orgCta = org.catTotals['Đặt tour'] + org.catTotals['CTA'];
-		const allCta = all.catTotals['Đặt tour'] + all.catTotals['CTA'];
-		const orgCtaKe = org.catKeyEvents['Đặt tour'] + org.catKeyEvents['CTA'];
-		const allCtaKe = all.catKeyEvents['Đặt tour'] + all.catKeyEvents['CTA'];
 		const mergeNames = (a, b) => [...new Set([...(a || []), ...(b || [])])];
 
 		const cards = [
-			{ cat: 'WhatsApp', title: 'WhatsApp / Chat', orgCount: org.catTotals['WhatsApp'], allCount: all.catTotals['WhatsApp'], ke: org.catKeyEvents['WhatsApp'] || all.catKeyEvents['WhatsApp'], names: mergeNames(org.catEventNames['WhatsApp'], all.catEventNames['WhatsApp']), tone: 'emerald', icon: svgIcons.sessions },
-			{ cat: 'Tawk.to', title: 'Tawk.to / Chat', orgCount: org.catTotals['Tawk.to'], allCount: all.catTotals['Tawk.to'], ke: org.catKeyEvents['Tawk.to'] || all.catKeyEvents['Tawk.to'], names: mergeNames(org.catEventNames['Tawk.to'], all.catEventNames['Tawk.to']), tone: '', icon: svgIcons.clicks },
-			{ cat: 'Form', title: 'Gửi Form / Lead', orgCount: org.catTotals['Form'], allCount: all.catTotals['Form'], ke: org.catKeyEvents['Form'] || all.catKeyEvents['Form'], names: mergeNames(org.catEventNames['Form'], all.catEventNames['Form']), tone: 'amber', icon: svgIcons.engRate },
-			{ cat: 'CTA', title: 'Đặt tour / CTA khác', orgCount: orgCta, allCount: allCta, ke: orgCtaKe || allCtaKe, names: mergeNames([...org.catEventNames['Đặt tour'], ...org.catEventNames['CTA']], [...all.catEventNames['Đặt tour'], ...all.catEventNames['CTA']]), tone: 'emerald', icon: svgIcons.revenue }
+			{ cat: 'WhatsApp', title: 'WhatsApp / Chat', orgCount: org.catTotals['WhatsApp'], prevOrgCount: prevOrg.catTotals['WhatsApp'], allCount: all.catTotals['WhatsApp'], prevAllCount: prevAll.catTotals['WhatsApp'], ke: org.catKeyEvents['WhatsApp'] || all.catKeyEvents['WhatsApp'], names: mergeNames(org.catEventNames['WhatsApp'], all.catEventNames['WhatsApp']), tone: 'emerald', icon: svgIcons.sessions },
+			{ cat: 'Tawk.to', title: 'Tawk.to / Chat', orgCount: org.catTotals['Tawk.to'], prevOrgCount: prevOrg.catTotals['Tawk.to'], allCount: all.catTotals['Tawk.to'], prevAllCount: prevAll.catTotals['Tawk.to'], ke: org.catKeyEvents['Tawk.to'] || all.catKeyEvents['Tawk.to'], names: mergeNames(org.catEventNames['Tawk.to'], all.catEventNames['Tawk.to']), tone: '', icon: svgIcons.clicks },
+			{ cat: 'Form', title: 'Gravity Form', orgCount: org.catTotals['Form'], prevOrgCount: prevOrg.catTotals['Form'], allCount: all.catTotals['Form'], prevAllCount: prevAll.catTotals['Form'], ke: org.catKeyEvents['Form'] || all.catKeyEvents['Form'], names: mergeNames(org.catEventNames['Form'], all.catEventNames['Form']), tone: 'amber', icon: svgIcons.engRate },
+			{ cat: 'Đặt Tours / Cars', title: 'Đặt Tours / Cars', orgCount: org.catTotals['Đặt Tours / Cars'], prevOrgCount: prevOrg.catTotals['Đặt Tours / Cars'], allCount: all.catTotals['Đặt Tours / Cars'], prevAllCount: prevAll.catTotals['Đặt Tours / Cars'], ke: org.catKeyEvents['Đặt Tours / Cars'] || all.catKeyEvents['Đặt Tours / Cars'], names: mergeNames(org.catEventNames['Đặt Tours / Cars'], all.catEventNames['Đặt Tours / Cars']), tone: 'emerald', icon: svgIcons.revenue }
 		];
 
 		$grid.html(cards.map((c) => {
+			const diff = c.allCount - c.prevAllCount;
+			const pct = c.prevAllCount > 0 ? Math.round(((diff / c.prevAllCount) * 1000)) / 10 : (c.allCount > 0 ? 100 : 0);
+			const sign = diff > 0 ? '+' : '';
+			const pctSign = pct > 0 ? '+' : '';
+			const cls = diff > 0 ? 'swa-delta-up' : (diff < 0 ? 'swa-delta-down' : 'swa-delta-flat');
+			const prevLine = `Kỳ trước: <strong>${fmtNum(c.prevAllCount)}</strong> · <span class="${cls}">${pctSign}${pct}% (${sign}${fmtNum(diff)})</span>`;
 			const keTxt = c.ke > 0 ? ` · <span class="swa-delta-up">${fmtNum(c.ke)} chuyển đổi</span>` : '';
-			const seoSub = `Organic Search: <strong class="${c.orgCount > 0 ? 'swa-delta-up' : ''}">${fmtNum(c.orgCount)}</strong> lần${keTxt}`;
+			const seoSub = `Organic Search: <strong class="${c.orgCount > 0 ? 'swa-delta-up' : ''}">${fmtNum(c.orgCount)}</strong> <span style="color:var(--swa-color-muted-fg);">(Kỳ trước: ${fmtNum(c.prevOrgCount)})</span>${keTxt}`;
 			return `
 				<div class="swa-kpi-card swa-cta-overview-card" data-ctacat="${escHtml(c.cat)}" style="cursor:pointer;" title="Bấm để xem danh sách các trang được click bên dưới">
 					<div class="swa-kpi-top">
@@ -239,6 +256,7 @@
 						<span class="swa-kpi-icon ${c.tone ? 'swa-kpi-icon--' + c.tone : ''}" aria-hidden="true">${c.icon}</span>
 					</div>
 					<div class="swa-kpi-value">${fmtNum(c.allCount)} <span style="font-size:13.5px;font-weight:600;color:#475569;">lần click</span></div>
+					<div class="swa-kpi-delta" style="margin-bottom:2px;">${prevLine}</div>
 					<div class="swa-kpi-delta">${seoSub}</div>
 				</div>
 			`;
@@ -265,7 +283,8 @@
 			ALL: 'Tất cả Sự kiện Tương tác GA4',
 			WhatsApp: 'WhatsApp / Chat',
 			'Tawk.to': 'Tawk.to / Chat',
-			Form: 'Gửi Form / Lead',
+			Form: 'Gravity Form',
+			'Đặt Tours / Cars': 'Đặt Tours / Cars',
 			CTA: 'Đặt tour / CTA khác'
 		};
 		$('#swa-cta-pages-title').text(`Thống kê các Trang được click — ${catTitleMap[activeCtaCatFilter] || activeCtaCatFilter}`);
@@ -810,7 +829,7 @@
 				}
 			}
 
-			let badgeHtml = '<span class="swa-geo-ai-badge is-unverified" title="Chưa kiểm tra live qua AI Search Grounding">Chưa xác minh</span>';
+			let badgeHtml = '';
 			let statusColHtml = '';
 
 			if (r.verified) {
@@ -837,7 +856,7 @@
 				statusColHtml = `<div class="swa-geo-signal-list">${r.aiSignals.slice(0, 2).map((s) => `<span class="swa-geo-signal-chip ${s.cls}">${escHtml(s.label)}</span>`).join('')}</div>${citHtml}${metaLine}`;
 			} else {
 				const signalsHtml = r.aiSignals.map((s) => `<span class="swa-geo-signal-chip ${s.cls}">${escHtml(s.label)}</span>`).join('');
-				statusColHtml = `<div class="swa-geo-signal-list">${signalsHtml || '<span class="swa-geo-signal-chip">Ứng viên GEO</span>'}</div><div class="swa-geo-verify-meta"><button type="button" class="swa-verify-single-geo-btn" data-query="${escHtml(r.query)}" data-url="${escHtml(r.page_url || '')}">Xác minh ngay</button></div>`;
+				statusColHtml = `<div class="swa-geo-signal-list">${signalsHtml || '<span class="swa-geo-signal-chip">Ứng viên GEO</span>'}</div>`;
 			}
 
 			return `
