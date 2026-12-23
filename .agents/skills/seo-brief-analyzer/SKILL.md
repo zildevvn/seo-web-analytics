@@ -9,7 +9,7 @@ description: Quy tắc tổng hợp để thực hiện Bước 1 "Phân tích S
 
 ---
 
-## 1. Phân Loại Focus Keyword (8 Loại Blog — Thứ Tự Ưu Tiên Cố Định)
+## 1. Phân Loại Focus Keyword (9 Loại Blog — Thứ Tự Ưu Tiên Cố Định)
 
 Nếu `Ghi chú biên tập` (`extra_notes`) chỉ định rõ `Loại blog: ...` hoặc `Loại bài: ...`, dùng đúng loại đó trước. Ngược lại, chỉ dựa vào **cụm chỉ ý định (intent modifier)** trong Focus Keyword (bỏ qua bổ ngữ tháng/năm/địa điểm), duyệt từ trên xuống, gặp loại đầu tiên khớp thì dừng:
 
@@ -20,6 +20,7 @@ Nếu `Ghi chú biên tập` (`extra_notes`) chỉ định rõ `Loại blog: ...
 4. **`activities_guide` (Hoạt động & Lịch trình)**: `things to do`, `what to do`, `activities`, `things to see`, `attractions`, `itinerary`, `1 day / 3 days in`.
 5. **`weather_guide` (Thời tiết & Mùa đi)**: `weather`, `climate`, `temperature`, `rainy season`, `dry season`, `monsoon`, `typhoon season`, `best time to visit`, `[place] in [month/season]`, `what to wear`, `what to pack`.
 5b. **`transportation_guide` (Hướng dẫn Di chuyển / Tuyến đường)**: `how to get from`, `getting from`, `by private car / bus / limousine / train / motorbike / easy rider / ferry / speedboat`, `private car / shuttle bus / taxi / airport transfer from`, `airport transfer`, `bus / train / ferry / speedboat ticket(s)`, `from [Origin] to [Destination]`, `[Origin] to [Destination] [mode]`, `cách đi từ`, `xe từ`.
+5c. **`marine_activities_guide` (Hoạt động Biển & Đại dương)**: `snorkeling`, `snorkelling`, `scuba diving`, `diving`, `freediving`, `kayak/kayaking`, `paddleboarding`, `paddle boarding`, `sup`, `parasailing`, `jet ski/jet skiing`, `flyboarding`, `windsurfing`, `kitesurfing`, `surfing`, `wakeboarding`, `water skiing`, `banana boat`, `snuba`, `island hopping`, `island tour`, `boat tour/trip`, `coral reef`, `seawalker`, `sea walker`, `sea walking`, `squid fishing`, `fishing tour`, `glass-bottom boat`, `catamaran`, `yacht`, `sunset cruise`, `dinner cruise`, `whale watching`, `dolphin watching`, `marine activities`, `ocean activities`, `water sports`, `lặn biển`, `lặn ngắm san hô`, `lặn ống thở`, `đi bộ dưới biển`, `câu mực`, `câu cá biển`, `chèo sup`, `chèo kayak`, `dù bay`, `mô tô nước`, `tour đảo`, `du thuyền`.
 6. **`destination_guide` (Hướng dẫn Điểm đến — mặc định)**: Tên địa điểm đứng riêng hoặc kèm `vietnam`, `travel guide`, `how to get to`, `where to stay`, `is ... worth visiting` (và khung gần nhất cho các loại khác ngoài `itinerary`).
 
 ---
@@ -105,4 +106,4 @@ Mỗi mục trong `winning_outline` phải chỉ rõ:
   - `{N+1}. Frequently Asked Questions` + Rank Math FAQ Block (`titleWrapper: "p"`, đúng 5 câu hỏi thực tế chưa trả lời hết ở thân bài)
   - `{N+2}. Conclusion` (tóm tắt ngắn gọn, hữu ích)
 
-*(Các loại blog khác: `ticket_price`, `food_guide`, `event_guide`, `weather_guide`, `activities_guide` áp dụng đúng khung `<h2>` và bộ 5 Quick Facts tương ứng trong `blog-outlines/SKILL.md`.)*
+*(Các loại blog khác: `ticket_price`, `food_guide`, `event_guide`, `weather_guide`, `activities_guide`, `cruise_port_guide`, `transportation_guide`, `marine_activities_guide` áp dụng đúng khung `<h2>`/`<h3>`, quy tắc bảng đối chiếu, `Fact Consistency` và bộ 5 Quick Facts tương ứng trong `blog-outlines/SKILL.md`.)*

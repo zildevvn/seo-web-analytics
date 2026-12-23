@@ -77,13 +77,13 @@ class SWA_Blog {
 			: 'Do NOT invent fake internal URLs.';
 
 		// STEP 1: Use explicitly selected blog_type if provided, otherwise run deterministic classification + Live SERP & Search Intent Analysis.
-		$allowed_types = array( 'destination_guide', 'ticket_price', 'food_guide', 'event_guide', 'weather_guide', 'activities_guide', 'cruise_port_guide', 'transportation_guide' );
+		$allowed_types = array( 'destination_guide', 'ticket_price', 'food_guide', 'event_guide', 'weather_guide', 'activities_guide', 'cruise_port_guide', 'transportation_guide', 'marine_activities_guide' );
 		$forced_type   = sanitize_key( (string) ( $options['blog_type'] ?? '' ) );
 		$detected_type = ( '' !== $forced_type && in_array( $forced_type, $allowed_types, true ) )
 			? $forced_type
 			: self::classify_blog_type( $focus_keyword, $extra_notes );
 
-		$is_deep_multi_h3 = in_array( $detected_type, array( 'transportation_guide', 'cruise_port_guide', 'activities_guide' ), true );
+		$is_deep_multi_h3 = in_array( $detected_type, array( 'transportation_guide', 'cruise_port_guide', 'activities_guide', 'marine_activities_guide' ), true );
 		$word_target      = $is_deep_multi_h3 ? '1800-2400 words' : '1300-1600 words';
 		if ( 'short' === $length ) {
 			$word_target = $is_deep_multi_h3 ? '1000-1300 words' : '750-950 words';
@@ -159,12 +159,21 @@ class SWA_Blog {
 		}
 
 		$is_transport_guide = 'transportation_guide' === ( $brief['blog_type'] ?? $detected_type );
+		$is_marine_guide    = 'marine_activities_guide' === ( $brief['blog_type'] ?? $detected_type );
 		$transport_rules    = $is_transport_guide
 			? "\nTRANSPORTATION GUIDE QUALITY & GEO RULES (from lib/claude-seo & lib/.agents/skills):\n"
 			. "- Self-contained 40-65 word GEO answer block at the start of H2 Sections 1, 2, and 3 (distance, travel time, operating modes, cost unit/scope).\n"
 			. "- Follow every Comparison Table (Section 2 & Section 3) with a concise 1-2 sentence `Bottom line:` verdict and include `as of {$curr_month_year}` on fares/schedules.\n"
 			. "- ZERO fact contradictions or scope drift (`fact_contradictions = 0`): distance, pure transit vs door-to-door time, per-person vs per-vehicle cost, and operating modes MUST match 100% across Quick Facts, Overview, Tables, Body, Itineraries, FAQ, and Conclusion.\n"
 			. "- Ground E-E-A-T in real operational details (pickup/drop-off points, luggage limits, transfer legs, terrain/weather) without fabricating first-person anecdotes; link 2-4 real site URLs (destination guides, private transfers, or en-route stops/tours) using descriptive anchor text.\n"
+			: '';
+		$marine_rules       = $is_marine_guide
+			? "\nMARINE & OCEAN ACTIVITIES QUALITY, GEO & ECO RULES (from lib/claude-seo & lib/.agents/skills):\n"
+			. "- Self-contained 40-65 word GEO answer block at the start of H2 Sections 1, 2, 3, 5, and 6 (activity overview, top spots, best season/visibility, tour price scope, beginner suitability).\n"
+			. "- Follow every Comparison/Pricing Table (Section 2 Spot Table & Section 5 Pricing Table) with a concise 1-2 sentence `Bottom line:` verdict and include `as of {$curr_month_year}` on tour prices, marine park fees, and schedules.\n"
+			. "- ZERO fact contradictions or scope drift (`fact_contradictions = 0`): spot names, best months/sea conditions, pure in-water duration vs total door-to-door tour duration, per-person vs per-boat/charter pricing, age/swimming requirements, and inclusions/exclusions MUST match 100% across Quick Facts, Overview, Tables, Body, FAQ, and Conclusion.\n"
+			. "- Ground E-E-A-T in real operational details (sea/visibility conditions, briefing & safety gear, boat departure piers, marine conservation fees, weather reschedule/refund rules) without fabricating first-person anecdotes; link 2-4 real site URLs (destination guides, island/marine tours, or pier/port transfers) using descriptive anchor text.\n"
+			. "- STRICT ECO-MARINE COMPLIANCE: Explicitly state NO fish feeding, NO touching or standing on coral reefs, recommend reef-safe sunscreen, and zero plastic litter.\n"
 			: '';
 
 		// STEP 2: Write the complete 8-part blog article strictly following the Brief & Outline.
@@ -187,9 +196,10 @@ class SWA_Blog {
 			. "6. `main_sections_html`: Main body following the Winning Outline above with numbered `<h2>` headings (`<h2>1. ...</h2>`, `<h2>2. ...</h2>`, etc.) and hierarchically numbered `<h3>` subheadings inside each section N (`<h3>N.1 ...</h3>`, `<h3>N.2 ...</h3>`, e.g., inside `<h2>2. ...</h2>` use `<h3>2.1 ...</h3>`, `<h3>2.2 ...</h3>`). CRITICAL HEADING RULE: Only use `<h3>` when an `<h2>` section has 2 or more sub-topics; if an `<h2>` section has only 1 sub-topic, merge that content directly under the `<h2>` and NEVER output a lone `<h3>N.1`! Include a 40-65 word direct GEO summary answer at the start of key `<h2>` sections, smooth transitions between sections, short mobile-friendly `<p>` (3-4 lines), `<ul><li>`, at least 1 `<table>` for Logistics/Pricing/Comparison where helpful (for Destination Guide, place a Logistics table in Section 2), and 2-4 real internal links. Do NOT include `<h1>`, Quick Facts, FAQ, or Conclusion inside `main_sections_html`.\n"
 			. "6b. H3 DEPTH & PRACTICAL STORYTELLING (NO 1-SENTENCE STUBS): Every `<h3>` subsection MUST be 90-140 words (2-3 focused paragraphs, or 1 concise narrative paragraph + 2-3 concrete bullet tips). NEVER write generic 1-sentence descriptions like 'offers a perfect spot to stretch your legs'. For every stop, route, or transport mode, include: (i) real situational context on arrival (exact drop-off/parking logistics, terrain/stairs/elevator access, luggage handling with the driver, morning mist vs midday glare); (ii) expert local insight & trade-offs (realistic stop duration, best timing, who it suits, and WHEN TO SKIP IT if tight on time or in bad weather); (iii) vivid, grounded sensory details without fabricating first-person stories ('I/we') or unverified prices.\n"
 			. "7. ANTI-AI WRITING RULES (Wikipedia WP:AISIGNS): Write like a grounded human travel editor. STRICTLY FORBIDDEN: (a) inflated symbolism ('stands as a testament', 'pivotal moment', 'rich cultural heritage', 'enduring legacy', 'beacon of', 'plays a vital role'); (b) AI buzzwords ('delve', 'intricate', 'tapestry', 'underscore', 'landscape', 'foster', 'enhance', 'crucial', 'vibrant', 'bustling', 'nestled', 'embark', 'unveil'); (c) trailing '-ing' participial tack-ons ('...thereby highlighting...', '...ensuring an unforgettable experience'); (d) negative parallelisms ('It's not just X; it's Y', 'not merely'); (e) mechanical Rule-of-Three adjective triplets; (f) clichés ('In today's fast-paced world', 'Look no further', 'In conclusion') and `—`/`–` (always use `-`). Vary paragraph lengths naturally, follow eco-friendly rules (never suggest fish feeding or touching/standing on coral), and never fabricate first-person anecdotes ('I tried', 'we visited') or unverified prices/hours.\n"
-			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts" . ( $is_transport_guide ? ' (concise direct answers that do NOT repeat main sections verbatim)' : '' ) . ".\n"
-			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section" . ( 'cruise_port_guide' === ( $brief['blog_type'] ?? $detected_type ) ? " (summarize main destinations/excursions, reinforce choosing itinerary by port time & return-to-ship buffer, and include a relevant CTA to explore available shore excursions or private tours)" : ( $is_transport_guide ? " (summarize main transportation options, recommend best choice by budget/comfort/convenience/sightseeing, reinforce route/transfer/time tips, include a relevant CTA for verified transport/private car/sightseeing transfers, and introduce NO new unverified facts)" : '' ) ) . ".\n"
+			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts" . ( ( $is_transport_guide || $is_marine_guide ) ? ' (concise direct answers that do NOT repeat main sections verbatim)' : '' ) . ".\n"
+			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section" . ( 'cruise_port_guide' === ( $brief['blog_type'] ?? $detected_type ) ? " (summarize main destinations/excursions, reinforce choosing itinerary by port time & return-to-ship buffer, and include a relevant CTA to explore available shore excursions or private tours)" : ( $is_transport_guide ? " (summarize main transportation options, recommend best choice by budget/comfort/convenience/sightseeing, reinforce route/transfer/time tips, include a relevant CTA for verified transport/private car/sightseeing transfers, and introduce NO new unverified facts)" : ( $is_marine_guide ? " (summarize the main marine experience, ideal traveler profile, seasonal/safety takeaway, related tours/activities, end with a natural CTA matching actual site services, and introduce NO new unverified facts)" : '' ) ) ) . ".\n"
 			. $transport_rules
+			. $marine_rules
 			. "10. Output ONLY valid JSON with these exact keys:\n"
 			. "{\n"
 			. "  \"title\": \"Article H1 title\",\n"
@@ -244,14 +254,15 @@ class SWA_Blog {
 			if ( preg_match( '/(?:loại\s*(?:bài|blog)|blog[_\s]*type)\s*[:=]\s*([^\n,;]+)/iu', $notes_lc, $m ) ) {
 				$hint = trim( $m[1] );
 				$map  = array(
-					'ticket_price'      => array( 'ticket_price', 'ticket price', 'giá vé' ),
-					'event_guide'       => array( 'event_guide', 'event guide', 'lễ hội', 'sự kiện' ),
-					'food_guide'        => array( 'food_guide', 'food guide', 'ẩm thực', 'món ăn' ),
-					'activities_guide'  => array( 'activities_guide', 'activities guide', 'hoạt động', 'lịch trình' ),
-					'weather_guide'     => array( 'weather_guide', 'weather guide', 'thời tiết', 'mùa đi' ),
-					'cruise_port_guide'    => array( 'cruise_port_guide', 'cruise port guide', 'shore excursions', 'cruise port' ),
-					'transportation_guide' => array( 'transportation_guide', 'transportation guide', 'travel transportation', 'di chuyển', 'xe riêng', 'limousine', 'transfer', 'route' ),
-					'destination_guide'    => array( 'destination_guide', 'destination guide', 'hướng dẫn điểm đến', 'điểm đến' ),
+					'ticket_price'            => array( 'ticket_price', 'ticket price', 'giá vé' ),
+					'event_guide'             => array( 'event_guide', 'event guide', 'lễ hội', 'sự kiện' ),
+					'food_guide'              => array( 'food_guide', 'food guide', 'ẩm thực', 'món ăn' ),
+					'marine_activities_guide' => array( 'marine_activities_guide', 'marine & ocean', 'marine activities', 'ocean activities', 'hoạt động biển', 'hoạt động đại dương', 'biển đảo', 'tour đảo', 'snorkeling', 'diving', 'lặn biển', 'lặn ống thở', 'san hô' ),
+					'activities_guide'        => array( 'activities_guide', 'activities guide', 'hoạt động', 'lịch trình' ),
+					'weather_guide'           => array( 'weather_guide', 'weather guide', 'thời tiết', 'mùa đi' ),
+					'cruise_port_guide'       => array( 'cruise_port_guide', 'cruise port guide', 'shore excursions', 'cruise port' ),
+					'transportation_guide'    => array( 'transportation_guide', 'transportation guide', 'travel transportation', 'di chuyển', 'xe riêng', 'limousine', 'transfer', 'route' ),
+					'destination_guide'       => array( 'destination_guide', 'destination guide', 'hướng dẫn điểm đến', 'điểm đến' ),
 				);
 				foreach ( $map as $type => $aliases ) {
 					foreach ( $aliases as $alias ) {
@@ -269,6 +280,21 @@ class SWA_Blog {
 			|| (bool) preg_match( '/\b[\p{L}\p{N}\-\']+(?:\s+[\p{L}\p{N}\-\']+){0,3}\s+to\s+[\p{L}\p{N}\-\']+(?:\s+[\p{L}\p{N}\-\']+){0,3}\s+(?:private\s+car|car|taxi|bus|limousine|sleeper\s+bus|shuttle\s+bus|train|motorbike|easy\s+rider|ferry|speedboat|minivan|transfer)\b/u', $kw )
 			|| str_contains( $kw, 'cách đi từ' )
 			|| str_contains( $kw, 'xe từ' );
+		$is_marine_intent    = (bool) preg_match( '/\b(snorkeling|snorkelling|scuba\s+diving|free[\s\-]?diving|diving|kayak(?:ing)?|paddle\s*board(?:ing)?|\bsup\b|parasailing|jet\s*ski(?:ing)?|flyboard(?:ing)?|windsurfing|kitesurfing|kite\s+surfing|surfing|wakeboard(?:ing)?|water\s*ski(?:ing)?|banana\s+boat|snuba|island\s+hopping|island\s+tours?|boat\s+(?:tours?|trips?)|coral\s+reef|seawalker|sea\s+walk(?:er|ing)?|squid\s+fishing|fishing\s+tours?|glass[\s\-]+bottom\s+boat|catamaran|yacht|sunset\s+cruise|dinner\s+cruise|whale\s+watching|dolphin\s+watching|marine\s+(?:activities|life|park)|ocean\s+activities|water\s+sports)\b/u', $kw )
+			|| str_contains( $kw, 'lặn biển' )
+			|| str_contains( $kw, 'lặn ngắm san hô' )
+			|| str_contains( $kw, 'lặn san hô' )
+			|| str_contains( $kw, 'lặn ống thở' )
+			|| str_contains( $kw, 'đi bộ dưới biển' )
+			|| str_contains( $kw, 'câu mực' )
+			|| str_contains( $kw, 'câu cá biển' )
+			|| str_contains( $kw, 'tour câu cá' )
+			|| str_contains( $kw, 'chèo sup' )
+			|| str_contains( $kw, 'chèo kayak' )
+			|| str_contains( $kw, 'dù bay' )
+			|| str_contains( $kw, 'mô tô nước' )
+			|| str_contains( $kw, 'tour đảo' )
+			|| str_contains( $kw, 'du thuyền' );
 
 		// 0. Cruise Port Guide & Shore Excursions.
 		if ( preg_match( '/\b(cruise\s+port|shore\s+excursions?|cruise\s+ship|cruise\s+terminal|port\s+of\s+call)\b/u', $kw )
@@ -277,14 +303,15 @@ class SWA_Blog {
 			return 'cruise_port_guide';
 		}
 
-		// 1. Ticket Price (do not hijack transportation/route ticket or fare queries).
-		if ( ! $is_transport_intent && (
+		// 1. Ticket Price (do not hijack transportation/route or marine activity price/ticket queries).
+		if ( ! $is_transport_intent && ! $is_marine_intent && (
 			preg_match( '/\b(tickets?|ticket\s+price|entrance\s+fee|entry\s+fee|admission|(?:buy|book)\s+tickets?)\b/u', $kw )
 			|| str_contains( $kw, 'giá vé' )
 		) ) {
 			return 'ticket_price';
 		}
 		if ( ! $is_transport_intent
+			&& ! $is_marine_intent
 			&& preg_match( '/\b(price|cost|how\s+much)\b/u', $kw )
 			&& ! preg_match( '/\b(food|dish|pho|banh\s*mi|bun\s*bo|cao\s*lau|restaurant|tour|tours|car|taxi|bus|limousine|train|ferry|speedboat|shuttle|minivan|transfer|motorbike|hotel|stay|travel|trip)\b/u', $kw )
 		) {
@@ -307,27 +334,34 @@ class SWA_Blog {
 			return 'food_guide';
 		}
 
-		// 4. Activities Guide.
-		if ( preg_match( '/\b(things\s+to\s+do|what\s+to\s+do|activities|things\s+to\s+see|attractions|itinerary|\d+\s*days?\s+in)\b/u', $kw )
+		// 4. Activities Guide (do not hijack marine/ocean activity queries).
+		if ( ! $is_marine_intent && (
+			preg_match( '/\b(things\s+to\s+do|what\s+to\s+do|activities|things\s+to\s+see|attractions|itinerary|\d+\s*days?\s+in)\b/u', $kw )
 			|| str_contains( $kw, 'hoạt động' )
 			|| str_contains( $kw, 'làm gì' )
-		) {
+		) ) {
 			return 'activities_guide';
 		}
 
-		// 5. Weather Guide.
-		if ( preg_match( '/\b(weather|climate|temperature|rainy\s+season|dry\s+season|monsoon|typhoon|best\s+(?:time|month)\s+to\s+visit|what\s+to\s+(?:wear|pack))\b/u', $kw )
+		// 5. Weather Guide (do not hijack seasonal marine activity queries like "snorkeling in phu quoc in december").
+		if ( ! $is_marine_intent && (
+			preg_match( '/\b(weather|climate|temperature|rainy\s+season|dry\s+season|monsoon|typhoon|best\s+(?:time|month)\s+to\s+visit|what\s+to\s+(?:wear|pack))\b/u', $kw )
 			|| preg_match( '/\bin\s+(january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|autumn|fall|winter)\b/u', $kw )
 			|| str_contains( $kw, 'thời tiết' )
 			|| str_contains( $kw, 'khí hậu' )
 			|| str_contains( $kw, 'mùa mưa' )
-		) {
+		) ) {
 			return 'weather_guide';
 		}
 
 		// 5b. Travel Transportation Guide.
 		if ( $is_transport_intent ) {
 			return 'transportation_guide';
+		}
+
+		// 5c. Marine & Ocean Activities Guide.
+		if ( $is_marine_intent ) {
+			return 'marine_activities_guide';
 		}
 
 		// 6. Destination Guide (default).
@@ -407,6 +441,28 @@ class SWA_Blog {
 				. "   - H3 6.1: Direct Transfer - [Estimated Duration]; H3 6.2: Scenic Transfer - [Estimated Duration]; H3 6.3: Full-Day Sightseeing Journey (only if realistically feasible)\n"
 				. "7. Practical Tips for Traveling from [Origin] to [Destination] (number sequentially 7.1, 7.2...)\n"
 				. "   - H3 7.1: Best Time to Travel; H3 7.2: Pickup, Drop-Off and Luggage Arrangements; H3 7.3: Booking Transportation in Advance; H3 7.4: Travel Documents, Tickets and Booking Conditions; H3 7.5: Traveling with Children, Elderly Passengers and Extra Luggage",
+			'marine_activities_guide' => "1. What Is [Activity] in [Destination]? (lead with 40-65w self-contained GEO answer block; maintain 100% fact consistency across all sections)\n"
+				. "   - H3 1.1: How [Activity] Works and What You Experience (real on-water/underwater experience, pace, pure water duration)\n"
+				. "   - H3 1.2: What Makes [Destination] Unique for [Activity] (coastal geography, coral reefs/marine life, or shoreline scenery)\n"
+				. "2. Best [Activity] Spots in [Destination] (lead with 40-65w GEO answer block; MUST include Comparison Table: Spot | Location | Highlights | Best For when 2+ spots exist, followed by a 1-2 sentence Bottom line verdict)\n"
+				. "   - H3 2.1/2.2/2.3 (only for genuinely active & relevant spots, numbered sequentially): [Spot 1], [Spot 2], [Spot 3] (location/distance from shore or pier, depth/water conditions, highlights, who it suits & when to skip)\n"
+				. "3. Best Time for [Activity] in [Destination] (lead with 40-65w GEO answer block)\n"
+				. "   - H3 3.1: Best Months and Seasonal Sea Conditions (calm dry season vs windy/monsoon months, water temp, swell & underwater visibility)\n"
+				. "   - H3 3.2: Best Time of Day and Operational Factors (sunlight/tide/crowd windows; weather or current conditions that alter routes or cancel trips)\n"
+				. "4. How to Experience [Activity] in [Destination]\n"
+				. "   - H3 4.1: Guided Group Tour vs. Private Charter (itinerary, pier/pickup logistics, flexibility, solo/couple vs family/group fit)\n"
+				. "   - H3 4.2: Self-Guided / Independent Option (include ONLY if safe independent rental/access is permitted; specify zone boundaries & permits/fees)\n"
+				. "   - H3 4.3: Equipment, Briefing and Step-by-Step Process (provided gear, guide/safety diver ratio, pickup -> briefing -> water time -> return, skill/fitness requirements)\n"
+				. "5. [Destination] [Activity] Tour: Price and Inclusions (lead with 40-65w GEO answer block; include Pricing Table: Tour / Option | Duration | Est. Price (USD/VND) | Inclusions | Best For — specify per-person vs per-boat/charter, water time vs total tour duration, and 'as of [Month Year]', followed by a 1-2 sentence Bottom line verdict)\n"
+				. "   - H3 5.1: Reference Prices and What Affects Cost (package tiers, peak season, wooden boat vs speedboat, private charter, marine conservation fees)\n"
+				. "   - H3 5.2: What Is Included and Excluded (gear, guide, insurance, lunch/water, hotel/pier transfers, marine park fees, tips/extras & booking tips)\n"
+				. "6. Is [Activity] Suitable for Beginners? (lead with 40-65w GEO answer block)\n"
+				. "   - H3 6.1: Skill, Swimming and Fitness Requirements (swimming ability, life jackets/flotation, age/health limits if applicable)\n"
+				. "   - H3 6.2: Support for First-Timers, Non-Swimmers and Families (1-on-1 guide support, shallow/sheltered bays, alternatives for kids or non-swimmers)\n"
+				. "7. Safety Tips and Practical Information for [Activity]\n"
+				. "   - H3 7.1: Pre-Activity Preparation and What to Pack (swimwear, towel, reef-safe sunscreen, dry bag, seasickness meds, VND cash)\n"
+				. "   - H3 7.2: In-Water Safety Rules and Who Should Avoid (gear check, guide instructions, boat/propeller clearance, current signs, medical/weather precautions)\n"
+				. "   - H3 7.3: Marine Conservation Rules and Weather Rescheduling (STRICT eco-rules: NO fish feeding, NO touching/standing on coral, keep distance from marine life; weather reschedule/refund policy)",
 		);
 
 		return $templates[ $blog_type ] ?? $templates['destination_guide'];
@@ -430,6 +486,9 @@ class SWA_Blog {
 		$transport_brief_ctx = 'transportation_guide' === $detected_type
 			? "TRANSPORTATION BRIEF FOCUS: Verify exact road/sea distance (km/miles), pure transit vs door-to-door time, ONLY operating transport modes (note any required transfers), per-person vs per-vehicle fare scope, and practical route alternatives in `verified_facts` so Step 2 has zero fact contradictions.\n"
 			: '';
+		$marine_brief_ctx    = 'marine_activities_guide' === $detected_type
+			? "MARINE & OCEAN ACTIVITIES BRIEF FOCUS: Verify active spot locations, seasonal sea/visibility conditions (calm months vs monsoon/wind), pure in-water duration vs total door-to-door tour duration, per-person vs per-boat/charter price scope, age/swimming/beginner requirements, marine park/conservation fees, and weather reschedule rules in `verified_facts` so Step 2 has zero fact contradictions.\n"
+			: '';
 		$il_ctx_text      = ! empty( $internal_links_ctx )
 			? "REAL SITE URLS (Website Relevance & Internal Linking — only pick from this list, NEVER invent URLs):\n- " . implode( "\n- ", $internal_links_ctx ) . "\n"
 			: "REAL SITE URLS: None provided (return empty `internal_links` array).\n";
@@ -444,6 +503,7 @@ class SWA_Blog {
 			. ( '' !== $extra_notes ? "EDITORIAL NOTES: {$extra_notes}\n" : '' )
 			. $il_ctx_text
 			. $transport_brief_ctx
+			. $marine_brief_ctx
 			. "\nMANDATORY OUTLINE TEMPLATE FOR `{$detected_type}`:\n{$outline_template}\n"
 			. "\nTASKS:\n"
 			. "1. Keep `blog_type` as `{$detected_type}`.\n"
@@ -516,8 +576,9 @@ class SWA_Blog {
 			'event_guide'       => array( 'Event name', 'Dates / Typical timing', 'Location', 'Cost to join', 'Best time to attend' ),
 			'weather_guide'     => array( 'Climate type', 'Best months to visit', 'Rainy season', 'Temperature range (°C/°F)', 'Weather risks' ),
 			'activities_guide'  => array( 'Location', 'Best time to go', 'Recommended stay', 'Est. daily budget', 'Getting around' ),
-			'cruise_port_guide'    => array( 'Port name', 'Distance to main city', 'Docking / Tender type', 'Transport options', 'Recommended port-call buffer' ),
-			'transportation_guide' => array( 'Route', 'Approx. distance', 'Travel time', 'Transport options', 'Est. cost' ),
+			'cruise_port_guide'       => array( 'Port name', 'Distance to main city', 'Docking / Tender type', 'Transport options', 'Recommended port-call buffer' ),
+			'transportation_guide'    => array( 'Route', 'Approx. distance', 'Travel time', 'Transport options', 'Est. cost' ),
+			'marine_activities_guide' => array( 'Activity & Location', 'Best season / months', 'Duration', 'Est. price', 'Beginner suitability' ),
 		);
 
 		$blog_type = '' !== $forced_type ? sanitize_key( $forced_type ) : sanitize_key( (string) ( $raw['blog_type'] ?? 'destination_guide' ) );

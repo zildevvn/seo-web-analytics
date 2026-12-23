@@ -1,6 +1,6 @@
 ---
 name: blog-outlines
-description: Bộ phân loại Focus Keyword (8 loại blog) và khung Outline chuẩn cho từng loại (Destination Guide, Ticket Price, Food Guide, Event Guide, Weather Guide, Activities Guide, Cruise Port Guide & Shore Excursions, Travel Transportation Guide) kèm Quick Facts và quy tắc dữ liệu chuyên biệt.
+description: Bộ phân loại Focus Keyword (9 loại blog) và khung Outline chuẩn cho từng loại (Destination Guide, Ticket Price, Food Guide, Event Guide, Weather Guide, Activities Guide, Cruise Port Guide & Shore Excursions, Travel Transportation Guide, Marine & Ocean Activities Guide) kèm Quick Facts và quy tắc dữ liệu chuyên biệt.
 ---
 
 # Phân Loại Focus Keyword & Outline Theo Loại Blog (`blog-outlines`)
@@ -17,11 +17,12 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
 4. **Activities Guide**: `things to do`, `what to do`, `activities`, `things to see`, `attractions`, `itinerary`, `1 day / 3 days in`.
 5. **Weather Guide**: `weather`, `climate`, `temperature`, `rainy season`, `dry season`, `monsoon`, `best time to visit`, `[place] in [month/season]`, `what to wear`, `what to pack`.
 5b. **Travel Transportation Guide**: `how to get from`, `getting from`, `by private car / bus / limousine / train / motorbike / easy rider / ferry / speedboat`, `private car / shuttle bus / taxi / airport transfer from`, `airport transfer`, `bus / train / ferry / speedboat ticket(s)`, `[Origin] to [Destination]` (`from ... to ...` hoặc `[Origin] to [Destination] [mode]`), `cách đi từ`, `xe từ`.
+5c. **Marine & Ocean Activities Guide**: `snorkeling`, `snorkelling`, `scuba diving`, `diving`, `freediving`, `kayak/kayaking`, `paddleboarding`, `paddle boarding`, `sup`, `parasailing`, `jet ski/jet skiing`, `flyboarding`, `windsurfing`, `kitesurfing`, `surfing`, `wakeboarding`, `water skiing`, `banana boat`, `snuba`, `island hopping`, `island tour`, `boat tour/trip`, `coral reef`, `seawalker`, `sea walker`, `sea walking`, `squid fishing`, `fishing tour`, `glass-bottom boat`, `catamaran`, `yacht`, `sunset cruise`, `dinner cruise`, `whale watching`, `dolphin watching`, `marine activities`, `ocean activities`, `water sports`, `lặn biển`, `lặn ngắm san hô`, `lặn ống thở`, `đi bộ dưới biển`, `câu mực`, `câu cá biển`, `chèo sup`, `chèo kayak`, `dù bay`, `mô tô nước`, `tour đảo`, `du thuyền`.
 6. **Destination Guide (mặc định)**: Chỉ có tên địa điểm hoặc kèm `vietnam`, `travel guide`, `how to get to`, `where to stay`, `is ... worth visiting`.
 
 ---
 
-## 2. Khung Outline & Quick Facts Theo 8 Loại Blog
+## 2. Khung Outline & Quick Facts Theo 9 Loại Blog
 
 ### 2.1 Destination Guide (Hướng dẫn Điểm đến)
 - **Quick Facts (5 mục)**: `Location`, `Best time to go`, `Duration`, `Est. cost`, `How to get there`.
@@ -163,8 +164,49 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
   - `Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi sát nhất** theo search query & khoảng trống SERP từ 10 câu gợi ý: cách đi tốt nhất, khoảng cách, thời gian, có tàu/xe thẳng không, chi phí, xe riêng có đáng không, tuyến đẹp nhất, có dừng tham quan trên đường được không, có nên đặt trước không, cách đi từ ga/sân bay tới điểm đến; trả lời ngắn gọn, trực tiếp, không lặp nguyên văn phần chính, đồng nhất tuyệt đối số liệu với thân bài).
   - `Conclusion` (tóm tắt phương tiện, gợi ý theo ngân sách/tiện nghi/tiện lợi/tham quan, nhấn mạnh tuyến đường/chuyển tiếp/thời gian, thêm CTA dịch vụ vận chuyển/xe riêng/hành trình tham quan đã xác minh; không đưa thêm thông tin mới chưa được kiểm chứng trong bài).
 
+### 2.9 Marine & Ocean Activities Guide
+- **Search Intent & Website Relevance (`seo-content-brief` + `seo-sxo`)**: Xác định đúng intent hỗn hợp (**Informational** về trải nghiệm, điểm lặn/chơi, mùa đẹp, tầm nhìn dưới nước, độ phù hợp người mới & an toàn sinh thái + **Commercial/Comparison** giữa các điểm, tour ghép/private charter/tự túc, giá & inclusions + **Transactional** đặt tour). Chỉ đưa địa điểm, hình thức tham gia và dịch vụ thực sự có tại điểm đến và phù hợp với dịch vụ & URL thực tế của website.
+- **Quick Facts (5 mục)**: `Activity & Location`, `Best season / months` (nêu rõ mùa biển êm vs mùa gió/mưa ảnh hưởng tầm nhìn), `Duration` (phân biệt thời lượng trên nước vs tổng thời gian tour gồm đưa đón), `Est. price` (ghi rõ khoảng giá USD/VND, đơn vị tính theo người hay theo tàu/nhóm và mốc `as of [Month Year]`), `Beginner suitability` (mức độ phù hợp người mới / người không biết bơi / trẻ em).
+- **Introduction (`overview_html`)**: Mở trực tiếp bằng Focus Keyword ngay câu đầu tiên, trả lời thẳng trải nghiệm hoạt động biển/đại dương tại điểm đến (hình thức tham gia chính, mùa đẹp/điều kiện biển, thời lượng & giá tham khảo, và mức độ phù hợp cho người mới) trong 3 câu súc tích (`~40–65` từ) chuẩn AI Overview.
+- **Chuẩn GEO, E-E-A-T, Eco-Marine & `Fact Consistency` (từ `ai-seo` & `claude-seo`)**:
+  - **Self-Contained Answer Blocks**: Đầu các `<h2>` trọng tâm (`1.`, `2.`, `3.`, `5.`, `6.`) đặt đoạn trả lời trực diện `40–65` từ có thể trích dẫn độc lập.
+  - **Zero Fact Contradictions / No Scope Drift**: Tên địa điểm/đảo, mùa đẹp/tháng biển êm, thời lượng trên nước vs tổng thời gian tour (door-to-door), giá theo người vs theo tàu/charter, yêu cầu kỹ năng/độ tuổi tối thiểu và danh sách bao gồm/không bao gồm phải **đồng nhất 100%** giữa Quick Facts, Overview, Bảng so sánh, thân bài, FAQ và Conclusion.
+  - **Nguồn, Mốc cập nhật & Chi tiết vận hành**: Trích dẫn nguồn đáng tin cậy (BQL khu bảo tồn biển/vườn quốc gia, đơn vị vận hành tour/trung tâm lặn, dữ liệu khí tượng/thủy văn) kèm mốc `as of [Month Year]` cho giá/phí bảo tồn/lịch tour; thiếu dữ kiện thì ghi `"cần xác nhận"`. Ground E-E-A-T bằng chi tiết vận hành thực tế (điều kiện sóng/tầm nhìn, thiết bị, briefing, bến tàu/điểm đón, phí bảo tồn) thay vì bịa trải nghiệm `"I/we"`.
+  - **Eco-Marine Compliance (Bắt buộc)**: Tuyệt đối tuân thủ quy tắc bảo tồn sinh thái biển — **KHÔNG** cho cá ăn (`no fish feeding`), **KHÔNG** chạm/giẫm/đứng lên san hô (`no touching/standing on coral`), dùng kem chống nắng thân thiện rạn san hô (`reef-safe sunscreen`), không xả rác xuống biển.
+- **Meta, Title & Internal Linking (`quality-gates` + `on-page-and-content`)**:
+  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, không trùng H1, không ghi giá cụ thể); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
+  - Chèn **2–4 Internal Link thực tế** với anchor text mô tả tự nhiên tới trang hướng dẫn điểm đến, tour đảo/snorkeling/diving hoặc dịch vụ đưa đón cảng/bến tàu liên quan trên website.
+- **Các `<h2>` chính đánh số** (các `<h3>` con đánh số phân cấp `1.1`, `1.2`, `2.1`, `2.2`...; chỉ dùng `<h3>` khi `<h2>` có từ 2 mục con trở lên; mỗi `<h3>` dài `90–140` từ):
+  1. `1. What Is [Activity] in [Destination]?` *(mở bằng đoạn GEO 40–65 từ)*
+     - `<h3> 1.1 How [Activity] Works and What You Experience` (mô tả trải nghiệm thực tế trên/dưới mặt nước, nhịp độ hoạt động, thời lượng trên nước)
+     - `<h3> 1.2 What Makes [Destination] Unique for [Activity]` (đặc điểm địa hình biển, rạn san hô/sinh vật biển hoặc cảnh quan ven bờ đặc trưng tại điểm đến)
+  2. `2. Best [Activity] Spots in [Destination]` *(mở bằng đoạn GEO 40–65 từ)*
+     - **Bảng so sánh bắt buộc** (khi có từ 2 điểm trở lên): `Spot | Location | Highlights | Best For` — kèm **1–2 câu `Bottom line` verdict** ngay dưới bảng tóm tắt điểm phù hợp nhất theo trình độ/nhu cầu.
+     - `<h3> 2.1 [Spot 1]`, `<h3> 2.2 [Spot 2]`, `<h3> 2.3 [Spot 3]` *(chỉ đưa địa điểm thực sự liên quan & đang hoạt động; nêu vị trí/khoảng cách từ bờ hoặc bến tàu, độ sâu/điều kiện nước, điểm nổi bật, đối tượng phù hợp & khi nào nên bỏ qua)*
+  3. `3. Best Time for [Activity] in [Destination]` *(mở bằng đoạn GEO 40–65 từ)*
+     - `<h3> 3.1 Best Months and Seasonal Sea Conditions` (mùa biển êm vs mùa gió/mưa, nhiệt độ nước, sóng & tầm nhìn dưới nước)
+     - `<h3> 3.2 Best Time of Day and Operational Factors` (khung giờ đẹp trong ngày theo nắng/thủy triều/đông đúc; yếu tố thời tiết/dòng chảy khiến tour đổi tuyến hoặc hủy)
+  4. `4. How to Experience [Activity] in [Destination]`
+     - `<h3> 4.1 Guided Group Tour vs. Private Charter` (so sánh lịch trình, điểm đón/bến tàu, tính linh hoạt, phù hợp nhóm/gia đình vs đi lẻ)
+     - `<h3> 4.2 Self-Guided / Independent Option (If Permitted)` *(chỉ đưa nếu địa điểm cho phép thuê đồ/tự trải nghiệm an toàn; nêu rõ ranh giới khu vực & giấy phép/phí nếu có)*
+     - `<h3> 4.3 Equipment, Briefing and Step-by-Step Process` (thiết bị cung cấp, HDV/safety diver, quy trình từ đón khách -> briefing -> xuống nước -> quay về, yêu cầu kỹ năng/thể lực)
+  5. `5. [Destination] [Activity] Tour: Price and Inclusions` *(mở bằng đoạn GEO 40–65 từ)*
+     - **Bảng Pricing / Tour Comparison** (khi có nhiều gói/mức giá): `Tour / Option | Duration | Est. Price (USD/VND) | Inclusions | Best For` *(ghi rõ đơn vị tính theo người hay theo tàu, thời lượng trên nước vs tổng thời gian tour, mốc `as of [Month Year]`, kèm **1–2 câu `Bottom line` verdict** dưới bảng)*
+     - `<h3> 5.1 Reference Prices and What Affects Cost` (giá tham khảo theo gói, các yếu tố ảnh hưởng chi phí: mùa cao điểm, tàu gỗ vs speedboat, nhóm nhỏ/riêng, phí bảo tồn biển)
+     - `<h3> 5.2 What Is Included and Excluded` (thiết bị, HDV, bảo hiểm, ăn trưa/nước, đưa đón khách sạn/cảng, phí bảo tồn biển, chi phí ngoài gói & lưu ý đặt tour)
+  6. `6. Is [Activity] Suitable for Beginners?` *(mở bằng đoạn GEO 40–65 từ)*
+     - `<h3> 6.1 Skill, Swimming and Fitness Requirements` (yêu cầu biết bơi hay không, áo phao/phao hỗ trợ, giới hạn độ tuổi/sức khỏe nếu liên quan)
+     - `<h3> 6.2 Support for First-Timers, Non-Swimmers and Families` (hướng dẫn 1-1, khu nước nông/kín gió, lựa chọn thay thế cho trẻ em hoặc người không xuống nước sâu)
+  7. `7. Safety Tips and Practical Information for [Activity]`
+     - `<h3> 7.1 Pre-Activity Preparation and What to Pack` (đồ bơi, khăn, reef-safe sunscreen, túi chống nước, thuốc say sóng, tiền mặt VND)
+     - `<h3> 7.2 In-Water Safety Rules and Who Should Avoid` (kiểm tra thiết bị, tuân thủ HDV, giữ khoảng cách tàu/chân vịt, dấu hiệu dòng chảy, trường hợp nên hoãn/tránh)
+     - `<h3> 7.3 Marine Conservation Rules and Weather Rescheduling` (**quy tắc sinh thái bắt buộc**: KHÔNG cho cá ăn, KHÔNG chạm/đứng lên san hô, giữ khoảng cách sinh vật biển; chính sách đổi ngày/hủy/hoàn tiền khi biển động)
+- **FAQ & Conclusion**:
+  - `8. Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi sát nhất** theo Search Intent tránh lặp lại nguyên văn phần đã giải thích, xoay quanh giá, thời gian/mùa, địa điểm, độ tuổi, kỹ năng/người không biết bơi và chính sách thời tiết; đồng nhất 100% số liệu với thân bài).
+  - `9. Conclusion` (tóm tắt trải nghiệm chính, đối tượng phù hợp, gợi ý hoạt động/tour liên quan, kết thúc bằng CTA tự nhiên phù hợp dịch vụ thực tế của website; không đưa thêm thông tin mới chưa được kiểm chứng trong bài).
+
 ## 3. Quy Tắc Linh Hoạt & Chuẩn Mở Bài Chung
-- **Introduction (`overview_html`) bắt buộc cho cả 8 loại blog**: Mọi bài viết đều phải mở `overview_html` (đúng 3 câu, `~40–65` từ) bằng cách **đi thẳng vào Focus Keyword ngay câu đầu tiên**, trả lời trực diện Search Intent chính của khách để tối ưu **AI Overview** (không rào đón hay dẫn chuyện chung chung).
+- **Introduction (`overview_html`) bắt buộc cho cả 9 loại blog**: Mọi bài viết đều phải mở `overview_html` (đúng 3 câu, `~40–65` từ) bằng cách **đi thẳng vào Focus Keyword ngay câu đầu tiên**, trả lời trực diện Search Intent chính của khách để tối ưu **AI Overview** (không rào đón hay dẫn chuyện chung chung).
 - Mục nào không phù hợp với địa điểm hoặc thiếu dữ kiện thì gộp vào mục liền kề hoặc bỏ qua (giữ tối thiểu 5 `<h2>` nội dung chính); không viết thừa cho đủ khung.
 - 5 câu hỏi trong Rank Math FAQ Block luôn nối tiếp số thứ tự sau phần nội dung chính (`{N+1}. Frequently Asked Questions`), sau đó là `{N+2}. Conclusion`.
 

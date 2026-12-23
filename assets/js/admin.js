@@ -3935,7 +3935,8 @@
 					weather_guide: 'Thời tiết & Mùa đi',
 					activities_guide: 'Hoạt động & Lịch trình',
 					cruise_port_guide: 'Cruise Port Guide & Shore Excursions',
-					transportation_guide: 'Travel Transportation Guide'
+					transportation_guide: 'Travel Transportation Guide',
+					marine_activities_guide: 'Marine & Ocean Activities Guide'
 				};
 				const typeVi = blogTypeLabels[b.blog_type] || 'Hướng dẫn Điểm đến';
 				const needsHtml = Array.isArray(b.reader_needs) && b.reader_needs.length ? b.reader_needs.map((n) => `<li>${escHtml(n)}</li>`).join('') : '';

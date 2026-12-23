@@ -4372,6 +4372,7 @@ class SWA_Admin
 							<option value="activities_guide"><?php esc_html_e('Hoạt động & Lịch trình (Activities Guide)', 'seo-web-analytics'); ?></option>
 							<option value="cruise_port_guide"><?php esc_html_e('Cruise Port Guide & Shore Excursions', 'seo-web-analytics'); ?></option>
 							<option value="transportation_guide"><?php esc_html_e('Travel Transportation Guide', 'seo-web-analytics'); ?></option>
+							<option value="marine_activities_guide"><?php esc_html_e('Marine & Ocean Activities Guide', 'seo-web-analytics'); ?></option>
 						</select>
 					</div>
 					<div>
