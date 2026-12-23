@@ -25,14 +25,21 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
 ## 2. Khung Outline & Quick Facts Theo 9 Loại Blog
 
 ### 2.1 Destination Guide (Hướng dẫn Điểm đến)
-- **Quick Facts (5 mục)**: `Location`, `Best time to go`, `Duration`, `Est. cost`, `How to get there`.
+- **Search Intent & Website Relevance**: Chủ yếu **Informational** (tìm hiểu điểm đến, vị trí, lịch sử, văn hóa, đặc điểm nổi bật) + **Visit Planning** (thời điểm, cách di chuyển, thời lượng, kinh nghiệm), kết hợp **Commercial Investigation / Transactional** khi phù hợp với dịch vụ/sản phẩm thực tế trên website — không biến mọi Destination Guide thành bài bán tour.
+- **Quick Facts (5–7 mục linh hoạt — chỉ giữ trường thực sự hữu ích)**: `Location`, `Destination Type` (Historical Site / Cultural Site / Beach / Nature Reserve / City...), `Highlights`, `Best Time to Visit`, `Recommended Duration`, `Entrance Fee` *(nếu có thu phí)*, `Getting There`.
+- **Introduction (`overview_html`)**: Mở trực tiếp bằng Focus Keyword ngay trong câu đầu tiên, viết 3 câu súc tích (`40–65` từ) trả lời thẳng điểm đến là gì, nằm ở đâu, tại sao đáng tham quan và đặc điểm nổi bật (văn hóa/lịch sử/thiên nhiên) để người đọc quyết định ngay có hợp kế hoạch không; tránh mở đầu chung chung hay kể lịch sử dài dòng.
+- **GEO, E-E-A-T & Fact Consistency**: H2.1, H2.2 và H2.3 mở đầu bằng đoạn trả lời trực tiếp `40–65` từ có thể hiểu độc lập; nêu rõ thực thể (tên, vị trí, loại hình, bối cảnh lịch sử/văn hóa/danh hiệu di sản nếu có); đồng nhất 100% giá vé, giờ mở cửa, thời lượng, phương tiện giữa Quick Facts, Intro, bảng, thân bài và FAQ (`fact_contradictions = 0`).
 - **Các `<h2>` chính đánh số**:
-  1. `1. Discover [Place]` (vị trí tỉnh/thành, khoảng cách mốc quen thuộc, nét đặc trưng, có đáng đi không & hợp với ai; mở bằng đoạn GEO 40–65 từ)
-  2. `2. Travel Planning / How to Get to [Place]` (2–3 điểm xuất phát phổ biến, phương tiện, thời gian, **bảng Logistics**: Route / Distance / Time / Est. Cost (USD))
-  3. `3. Things to Do in [Place]` (điểm tham quan & trải nghiệm theo thời lượng nửa ngày / 1 ngày; tuân thủ sinh thái nếu có biển/đảo)
-  4. `4. Practical Information` (thời điểm đẹp, chi phí, lưu trú, ăn uống, giờ mở cửa, thanh toán VND/thẻ, kèm 1–2 câu **what to bring / what to wear**)
-  5. `5. Nearby Destinations` (2–4 điểm kết hợp kèm khoảng cách/thời gian và gợi ý ghép lịch trình)
-  6. `6. Safety Tips` (an toàn theo đặc thù địa hình: biển/sông/thác vs núi/phố cổ, gia đình/trẻ em, tuân thủ sinh thái không cho cá ăn / không chạm san hô)
+  1. `1. What Is [Destination]?` (giới thiệu là gì, ở đâu, loại hình & đặc điểm nổi bật, bối cảnh lịch sử/văn hóa/tự nhiên, giá trị & ý nghĩa danh hiệu di sản nếu có; mở bằng đoạn GEO 40–65 từ)
+  2. `2. What to See and Do at [Destination]` (điểm tham quan/khu vực/trải nghiệm nổi bật: tên, vị trí, đặc điểm, giá trị lịch sử/văn hóa/tự nhiên, trải nghiệm thực tế; sắp xếp theo trình tự tham quan hợp lý; bảng so sánh nếu nhiều điểm; không liệt kê ngoài chủ đề; mở bằng đoạn GEO 40–65 từ)
+  3. `3. Best Time to Visit [Destination]` (mùa/tháng đẹp, thời tiết theo mùa, khung giờ phù hợp, lượng khách & điều kiện tự nhiên, giờ chụp ảnh/trải nghiệm đặc biệt, sự kiện/lễ hội theo mùa nếu liên quan; mở bằng đoạn GEO 40–65 từ)
+  4. `4. How to Get to [Destination]` (vị trí & khoảng cách từ thành phố/điểm gần nhất, phương tiện thực tế, **bảng so sánh bắt buộc**: `Transport Option | Travel Time | Estimated Cost | Convenience | Best For`, ưu/nhược điểm, khuyến nghị theo ngân sách/thoải mái/linh hoạt; chỉ nhắc tour/dịch vụ liên quan website)
+  5. `5. [Destination] Entrance Fee, Opening Hours and Visitor Information` (giá vé theo đối tượng nếu có, khu vực/dịch vụ bao gồm, giờ mở cửa, dịch vụ bổ sung như HDV/xe điện, quy định & lưu ý; nếu miễn phí hoặc không có giờ cố định thì điều chỉnh phù hợp thay vì tự bịa)
+  6. `6. How Long Do You Need at [Destination]?` (thời lượng hợp lý, yếu tố ảnh hưởng, gợi ý lịch trình ngắn & đầy đủ, khu vực ưu tiên khi ít thời gian, cách kết hợp địa điểm lân cận)
+  7. `7. Practical Tips for Visiting [Destination]` (trang phục & vật dụng, thời tiết/điều kiện tham quan, quy định ứng xử tại di tích/tôn giáo/bảo tồn, chụp ảnh/đi bộ/tiếp cận, kinh nghiệm cho trẻ em/gia đình/người lớn tuổi, nên làm & nên tránh; tuân thủ sinh thái không cho cá ăn / không chạm san hô)
+- **FAQ & Conclusion**:
+  - `8. Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi** sát nhất từ ~10 gợi ý thực tế trước khi tham quan, trả lời trực tiếp súc tích, không lặp nguyên văn thân bài, thống nhất với Quick Facts).
+  - `9. Conclusion` (tóm tắt đặc điểm & giá trị nổi bật, nhắc lại lý do đáng tham quan & đối tượng phù hợp, gợi ý kết hợp lịch trình, CTA tự nhiên tới tour/dịch vụ thực tế trên website; không bổ sung thông tin mới chưa đề cập ở thân bài).
 
 ### 2.2 Ticket Price
 - **Quick Facts (5 mục)**: `Location`, `Opening hours`, `Adult ticket (USD/VND)`, `Recommended duration`, `How to get there`.

@@ -83,7 +83,7 @@ class SWA_Blog {
 			? $forced_type
 			: self::classify_blog_type( $focus_keyword, $extra_notes );
 
-		$is_deep_multi_h3 = in_array( $detected_type, array( 'transportation_guide', 'cruise_port_guide', 'activities_guide', 'marine_activities_guide' ), true );
+		$is_deep_multi_h3 = in_array( $detected_type, array( 'destination_guide', 'transportation_guide', 'cruise_port_guide', 'activities_guide', 'marine_activities_guide' ), true );
 		$word_target      = $is_deep_multi_h3 ? '1800-2400 words' : '1300-1600 words';
 		if ( 'short' === $length ) {
 			$word_target = $is_deep_multi_h3 ? '1000-1300 words' : '750-950 words';
@@ -167,6 +167,16 @@ class SWA_Blog {
 			. "- ZERO fact contradictions or scope drift (`fact_contradictions = 0`): distance, pure transit vs door-to-door time, per-person vs per-vehicle cost, and operating modes MUST match 100% across Quick Facts, Overview, Tables, Body, Itineraries, FAQ, and Conclusion.\n"
 			. "- Ground E-E-A-T in real operational details (pickup/drop-off points, luggage limits, transfer legs, terrain/weather) without fabricating first-person anecdotes; link 2-4 real site URLs (destination guides, private transfers, or en-route stops/tours) using descriptive anchor text.\n"
 			: '';
+		$is_destination_guide = ( 'destination_guide' === ( $brief['blog_type'] ?? $detected_type ) );
+		$destination_rules    = $is_destination_guide
+			? "DESTINATION GUIDE SPECIAL RULES (2.1):\n"
+			. "- Match the Focus Keyword's true Search Intent (primarily Informational + Visit Planning; only weave in Commercial/Transactional tour mentions where the site actually offers relevant services — do NOT turn every destination guide into a hard tour sales pitch).\n"
+			. "- Self-contained 40-65 word GEO direct-answer openers MUST start H2 1 (`What Is...`), H2 2 (`What to See and Do...`), and H2 3 (`Best Time to Visit...`).\n"
+			. "- In H2 1, clearly establish historical, cultural, or natural context (and significance of any UNESCO/heritage status if applicable).\n"
+			. "- In H2 4 (`How to Get to...`), MUST include the Comparison Table: `Transport Option | Travel Time | Estimated Cost | Convenience | Best For` (with `as of {$curr_month_year}` and pros/cons by budget, comfort & flexibility).\n"
+			. "- In H2 5 (`Entrance Fee, Opening Hours and Visitor Information`), adapt naturally if the site is free or has no fixed opening hours instead of inventing ticket tiers.\n"
+			. "- ZERO fact contradictions (`fact_contradictions = 0`) across Quick Facts, Overview, Tables, Body, FAQ, and Conclusion.\n"
+			: '';
 		$marine_rules       = $is_marine_guide
 			? "\nMARINE & OCEAN ACTIVITIES QUALITY, GEO & ECO RULES (from lib/claude-seo & lib/.agents/skills):\n"
 			. "- Self-contained 40-65 word GEO answer block at the start of H2 Sections 1, 2, 3, 5, and 6 (activity overview, top spots, best season/visibility, tour price scope, beginner suitability).\n"
@@ -196,8 +206,9 @@ class SWA_Blog {
 			. "6. `main_sections_html`: Main body following the Winning Outline above with numbered `<h2>` headings (`<h2>1. ...</h2>`, `<h2>2. ...</h2>`, etc.) and hierarchically numbered `<h3>` subheadings inside each section N (`<h3>N.1 ...</h3>`, `<h3>N.2 ...</h3>`, e.g., inside `<h2>2. ...</h2>` use `<h3>2.1 ...</h3>`, `<h3>2.2 ...</h3>`). CRITICAL HEADING RULE: Only use `<h3>` when an `<h2>` section has 2 or more sub-topics; if an `<h2>` section has only 1 sub-topic, merge that content directly under the `<h2>` and NEVER output a lone `<h3>N.1`! Include a 40-65 word direct GEO summary answer at the start of key `<h2>` sections, smooth transitions between sections, short mobile-friendly `<p>` (3-4 lines), `<ul><li>`, at least 1 `<table>` for Logistics/Pricing/Comparison where helpful (for Destination Guide, place a Logistics table in Section 2), and 2-4 real internal links. Do NOT include `<h1>`, Quick Facts, FAQ, or Conclusion inside `main_sections_html`.\n"
 			. "6b. H3 DEPTH & PRACTICAL STORYTELLING (NO 1-SENTENCE STUBS): Every `<h3>` subsection MUST be 90-140 words (2-3 focused paragraphs, or 1 concise narrative paragraph + 2-3 concrete bullet tips). NEVER write generic 1-sentence descriptions like 'offers a perfect spot to stretch your legs'. For every stop, route, or transport mode, include: (i) real situational context on arrival (exact drop-off/parking logistics, terrain/stairs/elevator access, luggage handling with the driver, morning mist vs midday glare); (ii) expert local insight & trade-offs (realistic stop duration, best timing, who it suits, and WHEN TO SKIP IT if tight on time or in bad weather); (iii) vivid, grounded sensory details without fabricating first-person stories ('I/we') or unverified prices.\n"
 			. "7. ANTI-AI WRITING RULES (Wikipedia WP:AISIGNS): Write like a grounded human travel editor. STRICTLY FORBIDDEN: (a) inflated symbolism ('stands as a testament', 'pivotal moment', 'rich cultural heritage', 'enduring legacy', 'beacon of', 'plays a vital role'); (b) AI buzzwords ('delve', 'intricate', 'tapestry', 'underscore', 'landscape', 'foster', 'enhance', 'crucial', 'vibrant', 'bustling', 'nestled', 'embark', 'unveil'); (c) trailing '-ing' participial tack-ons ('...thereby highlighting...', '...ensuring an unforgettable experience'); (d) negative parallelisms ('It's not just X; it's Y', 'not merely'); (e) mechanical Rule-of-Three adjective triplets; (f) clichés ('In today's fast-paced world', 'Look no further', 'In conclusion') and `—`/`–` (always use `-`). Vary paragraph lengths naturally, follow eco-friendly rules (never suggest fish feeding or touching/standing on coral), and never fabricate first-person anecdotes ('I tried', 'we visited') or unverified prices/hours.\n"
-			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts" . ( ( $is_transport_guide || $is_marine_guide ) ? ' (concise direct answers that do NOT repeat main sections verbatim)' : '' ) . ".\n"
-			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section" . ( 'cruise_port_guide' === ( $brief['blog_type'] ?? $detected_type ) ? " (summarize main destinations/excursions, reinforce choosing itinerary by port time & return-to-ship buffer, and include a relevant CTA to explore available shore excursions or private tours)" : ( $is_transport_guide ? " (summarize main transportation options, recommend best choice by budget/comfort/convenience/sightseeing, reinforce route/transfer/time tips, include a relevant CTA for verified transport/private car/sightseeing transfers, and introduce NO new unverified facts)" : ( $is_marine_guide ? " (summarize the main marine experience, ideal traveler profile, seasonal/safety takeaway, related tours/activities, end with a natural CTA matching actual site services, and introduce NO new unverified facts)" : '' ) ) ) . ".\n"
+			. "8. `faq_items`: Array of EXACTLY 5 relevant `{ \"question\": \"...?\", \"answer\": \"...\" }` objects addressing remaining reader doubts" . ( ( $is_transport_guide || $is_marine_guide || $is_destination_guide ) ? ' (concise direct answers that do NOT repeat main sections verbatim and match Quick Facts 100%)' : '' ) . ".\n"
+			. "9. `conclusion_html`: Concise `<p>...</p>` wrap-up for the Conclusion section" . ( 'cruise_port_guide' === ( $brief['blog_type'] ?? $detected_type ) ? " (summarize main destinations/excursions, reinforce choosing itinerary by port time & return-to-ship buffer, and include a relevant CTA to explore available shore excursions or private tours)" : ( $is_transport_guide ? " (summarize main transportation options, recommend best choice by budget/comfort/convenience/sightseeing, reinforce route/transfer/time tips, include a relevant CTA for verified transport/private car/sightseeing transfers, and introduce NO new unverified facts)" : ( $is_marine_guide ? " (summarize the main marine experience, ideal traveler profile, seasonal/safety takeaway, related tours/activities, end with a natural CTA matching actual site services, and introduce NO new unverified facts)" : ( $is_destination_guide ? " (summarize key highlights & value, reinforce why it is worth visiting & who it suits, suggest itinerary pairing if relevant, include a natural CTA to actual site tours/services, and introduce NO new unverified facts)" : '' ) ) ) ) . ".\n"
+			. $destination_rules
 			. $transport_rules
 			. $marine_rules
 			. "10. Output ONLY valid JSON with these exact keys:\n"
@@ -373,12 +384,13 @@ class SWA_Blog {
 	 */
 	private static function get_outline_template_for_type( string $blog_type ): string {
 		$templates = array(
-			'destination_guide' => "1. Discover [Place] (location, province/city, distance to familiar hub, key highlights, is it worth visiting & who it suits; open with 40-65w GEO answer)\n"
-				. "2. Travel Planning / How to Get to [Place] (2-3 common starting points, transport modes, distance/time, est. cost; MUST include Logistics Table: Route / Distance / Time / Est. Cost USD)\n"
-				. "3. Things to Do in [Place] (top sights & activities by half-day / full-day duration; eco-friendly rules if marine/island)\n"
-				. "4. Practical Information (best time, costs, stay, dining, opening hours, VND cash/card, plus 1-2 sentences on what to bring / what to wear; include Pricing table if Section 2 has no table)\n"
-				. "5. Nearby Destinations (2-4 combinable places with distance/time & itinerary pairing tips)\n"
-				. "6. Safety Tips (terrain-specific safety: sea/river vs mountain/old town, family/kids tips, eco-friendly rules: NO fish feeding, NO touching/standing on coral)",
+			'destination_guide' => "1. What Is [Destination]? (open with 40-65w GEO answer; location, destination type, standout features, historical/cultural/natural context, heritage title significance if applicable)\n"
+				. "2. What to See and Do at [Destination] (open with 40-65w GEO answer; top sights/areas/experiences in logical visiting sequence with name, location, highlights, cultural/historical/natural value, and visitor activities; add Comparison Table if multiple spots need choosing; stay strictly on-topic)\n"
+				. "3. Best Time to Visit [Destination] (open with 40-65w GEO answer; best months/season, seasonal weather effects, ideal time of day, crowd & natural conditions, photography timing, seasonal festivals if relevant)\n"
+				. "4. How to Get to [Destination] (location & distance from nearest hub/city; MUST include Comparison Table: Transport Option | Travel Time | Estimated Cost | Convenience | Best For; pros/cons & recommendations by budget, comfort & flexibility)\n"
+				. "5. [Destination] Entrance Fee, Opening Hours and Visitor Information (ticket prices by visitor type if applicable, what's included, opening hours, add-on services like guides/electric carts, visitor rules; adapt cleanly if free or no fixed hours)\n"
+				. "6. How Long Do You Need at [Destination]? (recommended duration, time factors, short vs full itinerary options, priority areas when short on time, pairing with nearby attractions)\n"
+				. "7. Practical Tips for Visiting [Destination] (dress code & what to pack, weather/site conditions, etiquette at historical/religious/protected sites, photography/walking/accessibility, family/kids/elderly tips, dos & don'ts; eco-rules: NO fish feeding, NO touching/standing on coral)",
 			'ticket_price'      => "1. [Place] Ticket Price (Pricing Table: Ticket / Adult / Child / Notes + verified month/year)\n"
 				. "2. Ticket Types\n"
 				. "3. What's Included\n"
@@ -570,7 +582,7 @@ class SWA_Blog {
 		}
 
 		$quick_facts_map = array(
-			'destination_guide' => array( 'Location', 'Best time to go', 'Duration', 'Est. cost', 'How to get there' ),
+			'destination_guide' => array( 'Location', 'Destination Type', 'Highlights', 'Best Time to Visit', 'Recommended Duration', 'Entrance Fee', 'Getting There' ),
 			'ticket_price'      => array( 'Location', 'Opening hours', 'Adult ticket (USD/VND)', 'Recommended duration', 'How to get there' ),
 			'food_guide'        => array( 'Origin', 'Typical price', 'Best time to eat', 'Top area to try it', 'Dietary notes' ),
 			'event_guide'       => array( 'Event name', 'Dates / Typical timing', 'Location', 'Cost to join', 'Best time to attend' ),
