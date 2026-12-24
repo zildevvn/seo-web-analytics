@@ -380,6 +380,18 @@ class SWA_Sync
 	}
 
 	/**
+	 * Return true if a URL/path is a non-SEO system/transactional/utility page
+	 * (checkout, cart, my-account, login, thank-you, privacy, terms, etc.).
+	 * Note: Regular content/landing pages with accidental noindex are NOT excluded
+	 * so they still appear in Action Plan for the user to inspect and re-enable index.
+	 */
+	public static function is_non_seo_or_noindex_path(string $url_or_path, string $url = '', array $crawl_cache = array()): bool
+	{
+		$norm_p = self::normalize_path($url_or_path);
+		return (bool) preg_match('#^/(cart|checkout|my-account|account|login|wp-login(?:\.php)?|register|lost-password|thank-you|thanks|order-received|order-pay|booking-confirmation|payment|privacy|privacy-policy|chinh-sach|terms|terms-of-service|dieu-khoan|cookie-policy|search)(/|$)#i', $norm_p);
+	}
+
+	/**
 	 * Sync top 2,000 GSC Query-Page pairs for Current & Previous periods.
 	 *
 	 * @return int|WP_Error
@@ -700,11 +712,16 @@ class SWA_Sync
 		$links = SWA_DB::get_links_performance($site_id, $start_date, $end_date, $prev_start, $prev_end);
 		$queries = SWA_DB::get_site_queries($site_id, $days);
 
-		// Build lookup map of existing actions by normalized key (plus URL-only fallback for URL-level tasks).
+		// Build lookup map of existing actions by canonical dedup key, normalized query key, and URL-only fallback.
 		$existing = SWA_DB::get_actions($site_id);
 		$existing_map = array();
 		$existing_url_map = array();
+		$existing_dedup_map = array();
 		foreach ($existing as $ex) {
+			$dk = SWA_DB::get_action_dedup_key($ex);
+			if (!isset($existing_dedup_map[$dk])) {
+				$existing_dedup_map[$dk] = $ex;
+			}
 			$norm_u = '' !== $ex['target_url'] ? self::normalize_path($ex['target_url']) : '';
 			$k = md5(strtolower($ex['priority'] . '|' . $norm_u . '|' . trim((string) $ex['target_query'])));
 			$existing_map[$k] = $ex;
@@ -764,13 +781,17 @@ class SWA_Sync
 		$gemini_calls = $crawl_budget_seconds <= 0.0 ? 99 : 0;
 		$action_budget_start = microtime(true);
 		$touched_ids = array();
-		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls, $action_budget_start, $crawl_budget_seconds): bool {
+		$add_action = static function (array $task, bool $match_by_url = false) use (&$created, &$existing_map, &$existing_url_map, &$existing_dedup_map, &$touched_ids, $site_id, $links_by_path, $queries_by_path, $query_pages, &$crawl_cache, &$gemini_calls, $action_budget_start, $crawl_budget_seconds): bool {
+			$task['site_id'] = $task['site_id'] ?? $site_id;
 			$norm_u = !empty($task['target_url']) ? self::normalize_path($task['target_url']) : '';
 			$key = md5(strtolower($task['priority'] . '|' . $norm_u . '|' . trim((string) ($task['target_query'] ?? ''))));
 			$is_cro_tk = false !== mb_strpos((string) ($task['title'] ?? ''), '[CRO/SXO]');
 			$ukey = '' !== $norm_u ? md5(strtolower(($is_cro_tk ? 'cro|' : '') . $task['priority'] . '|' . $norm_u)) : '';
+			$dkey = SWA_DB::get_action_dedup_key($task);
 
-			$ex = $existing_map[$key] ?? (($match_by_url && '' !== $ukey && isset($existing_url_map[$ukey])) ? $existing_url_map[$ukey] : null);
+			$ex = $existing_dedup_map[$dkey]
+				?? $existing_map[$key]
+				?? (($match_by_url && '' !== $ukey && isset($existing_url_map[$ukey])) ? $existing_url_map[$ukey] : null);
 
 			if ($ex) {
 				// Refresh concrete diagnosis/solution for untouched 'todo' tasks, stale 'in_progress' tasks not yet crawl-verified, or Keyword Mapping mismatches.
@@ -814,8 +835,12 @@ class SWA_Sync
 				$task['solution'] = '' !== $rc_res['solution'] ? $rc_res['solution'] : (string) ($task['solution'] ?? '');
 			}
 
-			$existing_map[$key] = array('status' => 'done', 'id' => 0, 'site_id' => $site_id, 'baseline_json' => '');
-			$task['site_id'] = $task['site_id'] ?? $site_id;
+			$stub = array('status' => 'done', 'id' => 0, 'site_id' => $task['site_id'], 'baseline_json' => '');
+			$existing_map[$key] = $stub;
+			$existing_dedup_map[$dkey] = $stub;
+			if ($match_by_url && '' !== $ukey) {
+				$existing_url_map[$ukey] = $stub;
+			}
 			$task['status'] = 'todo';
 			SWA_DB::save_action($task);
 			$created++;
@@ -863,6 +888,9 @@ class SWA_Sync
 			);
 
 			$link_path = self::normalize_path((string) $row['path']);
+			if (self::is_non_seo_or_noindex_path($link_path, (string) ($row['url'] ?? ''), $crawl_cache)) {
+				continue;
+			}
 			$url_queries = $queries_by_path[$link_path] ?? array();
 
 			// P1: Critical - Trang mất traffic nghiêm trọng (tự động chỉ đích danh từ khóa tụt).
@@ -1194,13 +1222,16 @@ class SWA_Sync
 		usort($queries, static fn($a, $b) => $b['priority_score'] <=> $a['priority_score']);
 
 		foreach ($queries as $qr) {
+			$q_norm_p    = self::normalize_path((string) $qr['page_url']);
+			if (self::is_non_seo_or_noindex_path($q_norm_p, (string) ($qr['page_url'] ?? ''), $crawl_cache)) {
+				continue;
+			}
 			$buckets = self::get_query_buckets($qr);
 			$impr = (int) $qr['curr_impressions'];
 			$clicks = (int) $qr['curr_clicks'];
 			$pos = round((float) $qr['curr_position'], 1);
 			$score = $qr['priority_score'];
 			$is_cannibal = isset($query_pages[$qr['query_hash']]) && count($query_pages[$qr['query_hash']]) >= 2;
-			$q_norm_p    = self::normalize_path((string) $qr['page_url']);
 			$q_link_row  = $links_by_path[$q_norm_p] ?? array();
 			$baseline    = wp_json_encode(
 				array(
@@ -1416,6 +1447,10 @@ class SWA_Sync
 			$il_res   = SWA_Content::build_internal_link_plan( $site_id, true );
 			$created += (int) ( $il_res['created'] ?? 0 );
 		}
+
+		// Final sweep to ensure zero duplicate or non-SEO/noindex rows remain for this site.
+		SWA_DB::purge_non_seo_actions($site_id);
+		SWA_DB::deduplicate_actions($site_id);
 
 		return $created;
 	}

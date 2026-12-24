@@ -666,7 +666,144 @@ class SWA_DB
 	}
 
 	/**
-	 * Insert or update an SEO Action Plan task.
+	 * Build a canonical deduplication key for an SEO Action Plan task so duplicate
+	 * tasks are prevented even if volatile query lists, priorities, or trailing slashes change.
+	 */
+	public static function get_action_dedup_key(array $task): string
+	{
+		$site_id = absint($task['site_id'] ?? 0);
+		$title   = trim((string) ($task['title'] ?? ''));
+		$t_low   = mb_strtolower(preg_replace('/\s+/u', ' ', $title));
+		$url     = trim((string) ($task['target_url'] ?? ''));
+		$norm_p  = '';
+		if ('' !== $url) {
+			$path   = (string) wp_parse_url($url, PHP_URL_PATH);
+			$norm_p = '/' . trim($path, '/');
+			$norm_p = '/' === $norm_p ? '/' : strtolower($norm_p);
+		}
+		$query = mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) ($task['target_query'] ?? ''))));
+
+		if (0 === mb_strpos($t_low, '[internal link]')) {
+			return md5($site_id . '|internal_link|' . $t_low);
+		}
+		if (0 === mb_strpos($t_low, '[cro/sxo]')) {
+			return md5($site_id . '|cro|' . ('' !== $norm_p ? $norm_p : $t_low));
+		}
+		if (0 === mb_strpos($t_low, 'suy giảm traffic nghiêm trọng')) {
+			return md5($site_id . '|declining|' . ('' !== $norm_p ? $norm_p : $t_low));
+		}
+		if (false !== mb_strpos($t_low, 'keyword mapping') || false !== mb_strpos($t_low, 'focus keyword')) {
+			return md5($site_id . '|kw_mapping|' . ('' !== $norm_p ? $norm_p : $t_low));
+		}
+		if (0 === mb_strpos($t_low, '[technical]') || 0 === mb_strpos($t_low, '[geo]')) {
+			return md5($site_id . '|prefixed|' . $t_low . '|' . $norm_p);
+		}
+		if ('' !== $norm_p && '' !== $query) {
+			$head = trim((string) strtok($t_low, ':'));
+			return md5($site_id . '|q_url|' . $head . '|' . $norm_p . '|' . $query);
+		}
+		return md5($site_id . '|title|' . $t_low . '|' . $norm_p);
+	}
+
+	/**
+	 * Remove duplicate SEO Action Plan tasks from the database, keeping the highest-progress row
+	 * (closed > done > in_progress > newest todo) per canonical dedup key.
+	 */
+	public static function deduplicate_actions(int $site_id = 0): int
+	{
+		global $wpdb;
+		$table = self::actions_table();
+		$rows  = $site_id > 0
+			? $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE site_id = %d ORDER BY id DESC", $site_id), ARRAY_A)
+			: $wpdb->get_results("SELECT * FROM {$table} ORDER BY id DESC", ARRAY_A);
+
+		if (empty($rows) || !is_array($rows)) {
+			return 0;
+		}
+
+		$rank_map = array('closed' => 4, 'done' => 3, 'in_progress' => 2, 'todo' => 1);
+		$grouped  = array();
+		foreach ($rows as $row) {
+			$k = self::get_action_dedup_key($row);
+			$grouped[$k][] = $row;
+		}
+
+		$delete_ids = array();
+		foreach ($grouped as $items) {
+			if (count($items) < 2) {
+				continue;
+			}
+			usort(
+				$items,
+				static function ($a, $b) use ($rank_map) {
+					$ra = $rank_map[$a['status'] ?? 'todo'] ?? 0;
+					$rb = $rank_map[$b['status'] ?? 'todo'] ?? 0;
+					if ($rb !== $ra) {
+						return $rb <=> $ra;
+					}
+					return (int) ($b['id'] ?? 0) <=> (int) ($a['id'] ?? 0);
+				}
+			);
+			foreach (array_slice($items, 1) as $dup) {
+				$did = absint($dup['id'] ?? 0);
+				if ($did > 0) {
+					$delete_ids[] = $did;
+				}
+			}
+		}
+
+		if (empty($delete_ids)) {
+			return 0;
+		}
+
+		$placeholders = implode(',', array_fill(0, count($delete_ids), '%d'));
+		$deleted      = $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE id IN ({$placeholders})", ...$delete_ids));
+		return is_numeric($deleted) ? (int) $deleted : count($delete_ids);
+	}
+
+	/**
+	 * Remove existing SEO Action Plan tasks targeting non-SEO system/utility or noindex URLs.
+	 */
+	public static function purge_non_seo_actions(int $site_id = 0): int
+	{
+		global $wpdb;
+		$table = self::actions_table();
+		$rows  = $site_id > 0
+			? $wpdb->get_results($wpdb->prepare("SELECT id, target_url FROM {$table} WHERE site_id = %d", $site_id), ARRAY_A)
+			: $wpdb->get_results("SELECT id, target_url FROM {$table}", ARRAY_A);
+
+		if (empty($rows) || !is_array($rows)) {
+			return 0;
+		}
+
+		$delete_ids = array();
+		foreach ($rows as $row) {
+			$url = trim((string) ($row['target_url'] ?? ''));
+			if ('' === $url) {
+				continue;
+			}
+			$is_excluded = class_exists('SWA_Sync')
+				? SWA_Sync::is_non_seo_or_noindex_path($url, $url)
+				: (bool) preg_match('#/(cart|checkout|my-account|account|login|wp-login(?:\.php)?|register|lost-password|thank-you|thanks|order-received|order-pay|booking-confirmation|payment|privacy-policy|cookie-policy)(/|$)#i', (string) wp_parse_url($url, PHP_URL_PATH));
+			if ($is_excluded) {
+				$did = absint($row['id'] ?? 0);
+				if ($did > 0) {
+					$delete_ids[] = $did;
+				}
+			}
+		}
+
+		if (empty($delete_ids)) {
+			return 0;
+		}
+
+		$placeholders = implode(',', array_fill(0, count($delete_ids), '%d'));
+		$deleted      = $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE id IN ({$placeholders})", ...$delete_ids));
+		return is_numeric($deleted) ? (int) $deleted : count($delete_ids);
+	}
+
+	/**
+	 * Insert or update an SEO Action Plan task (with canonical deduplication guard).
 	 */
 	public static function save_action(array $data): int
 	{
@@ -690,6 +827,30 @@ class SWA_DB
 			'baseline_json' => is_string($data['baseline_json'] ?? '') ? $data['baseline_json'] : '',
 			'updated_at' => $now,
 		);
+
+		// DB-level dedup guard: when inserting a new task (id = 0), reuse/protect any existing matching task.
+		if (0 === $id) {
+			$dedup_key = self::get_action_dedup_key($fields);
+			$site_rows = $wpdb->get_results(
+				$wpdb->prepare("SELECT * FROM {$table} WHERE site_id = %d ORDER BY id DESC", $fields['site_id']),
+				ARRAY_A
+			);
+			foreach ((is_array($site_rows) ? $site_rows : array()) as $sr) {
+				if (self::get_action_dedup_key($sr) === $dedup_key) {
+					$sr_status = (string) ($sr['status'] ?? 'todo');
+					$sr_id     = absint($sr['id'] ?? 0);
+					if (in_array($sr_status, array('done', 'closed'), true)) {
+						return $sr_id;
+					}
+					$id = $sr_id;
+					$fields['status'] = $sr_status;
+					if (empty($fields['baseline_json']) && !empty($sr['baseline_json'])) {
+						$fields['baseline_json'] = (string) $sr['baseline_json'];
+					}
+					break;
+				}
+			}
+		}
 
 		if ('done' === $fields['status']) {
 			$fields['completed_at'] = $now;

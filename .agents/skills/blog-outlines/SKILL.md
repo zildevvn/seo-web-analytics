@@ -64,15 +64,20 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
 - **Lưu ý dữ liệu**: Chỉ dùng quán còn hoạt động; địa chỉ đầy đủ, giờ mở cửa & giá riêng từng quán từ brief/nguồn; thiếu thì ghi `"cần xác nhận"`.
 
 ### 2.4 Event Guide
-- **Quick Facts (5 mục)**: `Event name`, `Dates` (hoặc `Typical timing`), `Location`, `Cost to join`, `Best time to attend`.
+- **Quick Facts (7 mục)**: `Event Name`, `Location`, `Event Type`, `Schedule`, `Duration`, `Ticket Price`, `Best For`.
+- **Introduction (`overview_html`)**: Mở trực tiếp bằng Focus Keyword trong câu đầu tiên, viết 3 câu súc tích (`40–65` từ) giải thích sự kiện/chương trình là gì, tổ chức ở đâu, điểm nổi bật nhất và lịch diễn/thời lượng/giá vé nếu quan trọng với Search Intent; không mở đầu chung chung về thành phố hoặc điểm đến.
+- **GEO, E-E-A-T, Fact Consistency & Cannibalization**: H2.1, H2.2 và H2.3 mở đầu bằng đoạn trả lời trực tiếp `40–65` từ; nêu rõ tên sự kiện, đơn vị tổ chức, địa điểm và trải nghiệm thực tế của khách; thống nhất 100% lịch diễn, ngày hoạt động, thời lượng, giá vé và quyền lợi giữa Quick Facts, Intro, bảng và FAQ (`fact_contradictions = 0`); tránh Keyword Cannibalization với trang chuyên về giá vé hoặc trang bán vé nếu website đã có.
 - **Các `<h2>` chính đánh số**:
-  1. `1. About [Event] and Its Meaning`
-  2. `2. When Is [Event] in [Year]?` (phân biệt rõ "đã công bố chính thức" vs "thường niên"; ghi chú lịch âm nếu có)
-  3. `3. Where to Experience [Event]`
-  4. `4. Main Activities and Highlights`
-  5. `5. Costs and Best Time to Join` (bảng Pricing nếu có chi phí)
-  6. `6. Getting There, Safety and Etiquette`
-  7. `7. Special Events and Official Schedule` *(chỉ thêm khi có lịch chính thức)*
+  1. `1. What Is [Event / Show Name]?` (mở 40–65w GEO; giới thiệu sự kiện/chương trình, chủ đề/câu chuyện/mục đích, đơn vị tổ chức & địa điểm, điểm khác biệt, giá trị với khách tham dự)
+  2. `2. What to Expect at [Event / Show Name]` (mở 40–65w GEO; hoạt động/màn trình diễn nổi bật, trải nghiệm khách tham dự, công nghệ/nghệ thuật đặc biệt nếu có, trình tự các phần chính, thời lượng & điểm nhấn)
+  3. `3. [Event / Show Name] Schedule, Location and Duration` (mở 40–65w GEO; địa điểm & cách xác định khu vực, ngày hoạt động & giờ bắt đầu, thời lượng, thời gian nên đến trước, thay đổi lịch trình/điều kiện ảnh hưởng, hướng dẫn di chuyển từ khu du lịch gần nhất)
+  4. `4. [Event / Show Name] Ticket Price and Booking Guide` (các loại/hạng vé, **bảng so sánh bắt buộc**: `Ticket Type | Adult Price | Child Price | Included Benefits`, quyền lợi từng vé, điều kiện giá trẻ em, dịch vụ bao gồm & không bao gồm, cách mua online & tại quầy, lưu ý combo/khuyến mãi/điều kiện sử dụng)
+  5. `5. Is [Event / Show Name] Worth Attending?` (điểm nổi bật, yếu tố khác biệt, đối tượng phù hợp: gia đình/cặp đôi/nhóm bạn/khách du lịch, hạn chế hoặc điều cần cân nhắc, kết luận giúp quyết định)
+  6. `6. How to Plan Your Visit to [Event / Show Name]` (cách di chuyển đến địa điểm, thời gian nên đến & sắp xếp lịch trình, địa điểm/hoạt động kết hợp, lịch trình trước & sau sự kiện, ăn uống, chỗ ngồi, thời tiết & phương tiện trở về)
+  7. `7. Practical Tips for Attending [Event / Show Name]` (vật dụng chuẩn bị, quy định vé & lối vào, chụp ảnh & quay video, quy định trẻ em & gia đình, an toàn/thời tiết/thay đổi chương trình, điều nên biết trước khi tham dự)
+- **FAQ & Conclusion**:
+  - `8. Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi** sát nhất từ ~10 gợi ý theo Search Intent về nội dung sự kiện, lịch diễn, địa điểm, giá vé, thời lượng, cách đặt vé và đối tượng tham dự; ngắn gọn, trực tiếp, không lặp nguyên văn thân bài).
+  - `9. Conclusion` (tóm tắt điểm nổi bật, nhắc lại lý do đáng tham dự & đối tượng phù hợp, gợi ý kết hợp lịch trình du lịch, CTA tự nhiên đến dịch vụ hoặc trang đặt vé thực tế của website; không thêm thông tin mới chưa được đề cập trong bài).
 
 ### 2.5 Weather Guide
 - **Quick Facts (5 mục)**: `Climate type`, `Best months to visit`, `Rainy season`, `Temperature range (°C/°F)`, `Weather risks`.

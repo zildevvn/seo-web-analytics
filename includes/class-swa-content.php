@@ -1630,6 +1630,10 @@ class SWA_Content {
 
 		foreach ( $pages as $raw_path => $page ) {
 			$path   = $normalize( (string) ( $page['path'] ?? $raw_path ) );
+			$url    = (string) ( $page['url'] ?? $path );
+			if ( class_exists( 'SWA_Sync' ) && SWA_Sync::is_non_seo_or_noindex_path( $path, $url ) ) {
+				continue;
+			}
 			$pr     = $perf_by_path[ $path ] ?? array();
 			$title  = (string) ( $page['title'] ?? $pr['label'] ?? $path );
 			$h2     = is_array( $page['h2'] ?? null ) ? $page['h2'] : array();

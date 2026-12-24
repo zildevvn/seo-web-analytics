@@ -93,6 +93,14 @@ class SWA_Admin
 	 */
 	public static function register_settings(): void
 	{
+		if (false === get_option('swa_actions_dedup_v1_done', false)) {
+			SWA_DB::deduplicate_actions(0);
+			update_option('swa_actions_dedup_v1_done', '1', false);
+		}
+		if (false === get_option('swa_actions_purge_non_seo_v1_done', false)) {
+			SWA_DB::purge_non_seo_actions(0);
+			update_option('swa_actions_purge_non_seo_v1_done', '1', false);
+		}
 		register_setting(
 			'swa_settings_group',
 			'swa_service_account_json',
