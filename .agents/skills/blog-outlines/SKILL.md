@@ -42,15 +42,22 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
   - `9. Conclusion` (tóm tắt đặc điểm & giá trị nổi bật, nhắc lại lý do đáng tham quan & đối tượng phù hợp, gợi ý kết hợp lịch trình, CTA tự nhiên tới tour/dịch vụ thực tế trên website; không bổ sung thông tin mới chưa đề cập ở thân bài).
 
 ### 2.2 Ticket Price
-- **Quick Facts (5 mục)**: `Location`, `Opening hours`, `Adult ticket (USD/VND)`, `Recommended duration`, `How to get there`.
-- **Các `<h2>` chính đánh số**:
-  1. `1. [Place] Ticket Price` (kèm bảng Pricing: Ticket / Adult / Child / Notes & mốc cập nhật)
-  2. `2. Ticket Types`
-  3. `3. What's Included`
-  4. `4. Children and Group Policy` (mốc chiều cao/tuổi)
-  5. `5. Buffet and Add-ons` *(chỉ thêm nếu địa điểm có combo buffet)*
-  6. `6. How to Book Tickets`
-  7. `7. How to Get There`
+- **Search Intent & Website Relevance**: Informational (giá vé hiện tại, mức giá theo đối tượng, quyền lợi bao gồm) + Commercial Investigation (so sánh vé cơ bản, combo, buffet, ưu đãi) + Transactional (nơi mua, cách đặt vé). Kiểm tra Keyword Mapping để tránh trùng Search Intent với trang giá vé hiện có trên website; chỉ đưa loại vé/combo thực sự tồn tại.
+- **Quick Facts (6 mục)**: `Destination / Attraction`, `Ticket Price` (ghi rõ đơn vị tiền tệ, phân biệt người lớn/trẻ em, không gộp vé cơ bản với combo, ghi rõ điều kiện áp dụng), `Ticket Types`, `Ticket Inclusions`, `Additional Costs`, `Last Updated`. *(Chưa xác minh được giá thì ghi `"cần xác nhận"`, không tự ước tính).*
+- **Introduction (`overview_html`)**: Mở đầu bằng Focus Keyword trong câu đầu tiên, trả lời trực tiếp câu hỏi về giá vé trong 3 câu (`40–65` từ): nêu mức giá tham khảo, các loại vé chính, yếu tố làm thay đổi giá và thời điểm cập nhật; không mở đầu dài dòng bằng lịch sử địa điểm.
+- **GEO, E-E-A-T & Fact Consistency**: H2.1 trả lời trực tiếp câu hỏi chính về giá vé; H2.2 và H2.3 mở đầu bằng câu trả lời ngắn trích xuất độc lập; phân biệt giá chính thức / đại lý / khuyến mãi / tham khảo; ghi rõ thời điểm, điều kiện & đối tượng ưu đãi; thống nhất 100% giá vé giữa Quick Facts, Overview, bảng giá, thân bài và FAQ (`fact_contradictions = 0`).
+- **Các `<h2>` chính đánh số** *(không áp dụng máy móc H2 nào nếu địa điểm không có loại vé/chính sách tương ứng)*:
+  1. `1. How Much Is [Destination / Attraction] Ticket?` (trả lời trực tiếp mức giá + bảng `Ticket Type | Price | Eligibility / Conditions`, ghi chú ngày cập nhật & phạm vi áp dụng; chỉ giữ nhóm vé thực tế tồn tại)
+  2. `2. What Ticket Types Are Available?` (Standard Admission, Combo, Buffet, Premium/VIP, Night Ticket nếu thực sự có; nêu rõ khác biệt, đối tượng & điều kiện sử dụng)
+  3. `3. What Is Included in the Ticket Price?` (dịch vụ/hoạt động/tiện ích bao gồm vs không bao gồm & phụ phí; bảng `Included | Not Included` với thông tin đã xác minh)
+  4. `4. Ticket Prices for Different Visitors` (Adult vs Child, Local Residents vs Non-Residents, Senior, Free Admission nếu có; nêu rõ tiêu chí tuổi/chiều cao/giấy tờ/cư trú; không mặc định nơi nào cũng có ưu đãi)
+  5. `5. Additional Costs to Consider` (Food & Beverage, Transportation, Optional Activities, Equipment Rental, Parking, Additional Services; phân biệt chi phí bắt buộc vs tùy chọn kèm khoảng giá & mốc cập nhật)
+  6. `6. Where and How to Buy Tickets` (Official Website / Counter, Authorized Agents, Online Platforms, On-site; nêu ưu điểm/điều kiện; dẫn internal link tới trang đặt vé của website nếu có; không tự khẳng định kênh nào rẻ nhất nếu thiếu dữ liệu so sánh)
+  7. `7. Which Ticket Should You Choose?` (so sánh theo Budget, Included Services, Visit Duration, Travel Group, Convenience; giải thích khi nào vé cơ bản đã đủ vs khi nào nên mua combo)
+  8. `8. Important Things to Know Before Buying Tickets` (Ticket Validity, Booking Confirmation, Cancellation/Refund Policy, Date/Time Restrictions, Child Admission Rules, Weather/Operational Conditions — chỉ đưa điều khoản có nguồn xác minh)
+- **FAQ & Conclusion**:
+  - `9. Frequently Asked Questions` (Rank Math FAQ Block — chọn **5 câu hỏi** sát nhất từ 10 gợi ý thực tế; trả lời ngắn gọn `30–60` từ, trực tiếp, không lặp nguyên văn H2, khớp bảng giá chính).
+  - `10. Conclusion` (tóm tắt mức giá vé & lựa chọn quan trọng, nhắc yếu tố cần kiểm tra trước khi mua, dẫn tới trang đặt vé hoặc hướng dẫn liên quan nếu website có).
 
 ### 2.3 Food Guide
 - **Quick Facts (5 mục)**: `Origin`, `Typical price`, `Best time to eat`, `Top area to try it`, `Dietary notes`.
