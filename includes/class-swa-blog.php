@@ -216,8 +216,8 @@ class SWA_Blog {
 			. ( '' !== $extra_notes ? "EXTRA BRIEF / NOTES: {$extra_notes}\n" : '' )
 			. "\n{$brief_ctx}{$il_block}\n\n"
 			. "STRICT SEO & 8-PART BLOG STRUCTURE RULES:\n"
-			. "1. `seo_title` MUST be 50-60 characters, Title Case, Focus Keyword in the first half, max 1 separator (`:` or `-`), use `and` instead of `&`, NO `—` or `–`, NO emojis/quotes, NO specific prices, only include year ({$curr_year}) for ticket_price or year-sensitive guides, and NOT identical to `title` (H1).\n"
-			. "2. `meta_description` MUST be 120-155 characters (1-2 concise sentences), include Focus Keyword naturally once, active voice, NO quotes, NO unverified superlatives (`best`, `cheapest`, `#1`, `must-visit`, `ultimate` unless in Focus Keyword), MUST NOT open by repeating `seo_title` verbatim, and MUST NOT end with stock CTAs like 'Try it free now' or 'Learn more now'.\n"
+			. "1. `seo_title` and `title` (Post Title / H1) MUST be IDENTICAL (exact same string): 50-60 characters, Title Case, Focus Keyword in the first half, max 1 separator (`:` or `-`), use `and` instead of `&`, NO `—` or `–`, NO emojis/quotes, NO specific prices, and only include year ({$curr_year}) for ticket_price or year-sensitive guides.\n"
+			. "2. `meta_description` MUST be 120-155 characters (1-2 concise sentences), MUST contain the EXACT contiguous phrase `{$focus_keyword}` (case-insensitive; NEVER reorder, split, or paraphrase words inside `{$focus_keyword}` so Rank Math always detects it), active voice, NO quotes, NO unverified superlatives (`best`, `cheapest`, `#1`, `must-visit`, `ultimate` unless in Focus Keyword), MUST NOT open by repeating `seo_title` verbatim, and MUST NOT end with stock CTAs like 'Try it free now' or 'Learn more now'.\n"
 			. "3. Put Focus Keyword naturally in `title` (H1), `slug`, the VERY FIRST SENTENCE of `overview_html`, and 1-2 `<h2>` headings; use secondary & semantic keywords naturally across the rest (NO forced keyword stuffing). Whenever the exact Focus Keyword appears in body paragraphs (`<p>` or `<li>` inside `overview_html`, `main_sections_html`, or `conclusion_html`), wrap it in `<b>...</b>` tags (do NOT wrap inside `<h2>`/`<h3>`/`<h4>` headings or `<a>` links).\n"
 			. "4. `overview_html` (CRITICAL FOR AI OVERVIEW & SEARCH INTENT — ALL BLOG TYPES): MUST be a single `<p>...</p>` of EXACTLY 3 concise sentences (~40-65 words total) that goes straight to the point with ZERO generic throat-clearing or fluff. Sentence 1 MUST open directly on the Focus Keyword (place it in the opening clause/first words) and immediately deliver the direct, self-contained answer to the reader's primary Search Intent (core definition, verdict, price, route, or timing). Sentence 2 MUST provide the key concrete facts from EXTRA BRIEF / NOTES and Verified Facts (location, distance, duration, cost, or main options). Sentence 3 MUST give actionable traveler guidance or decision criteria (who it suits, best timing/choice, or essential practical tip). If the brief's `overview_direct_answer` does not open directly on `{$focus_keyword}`, rewrite it so it does. FORBIDDEN in `overview_html`: scene-setting openers ('In today's...', 'Have you ever...', 'If you are planning...', 'Whether you are...', 'Welcome to...', 'Vietnam is known for...', 'When visiting...', 'Are you looking for...').\n"
 			. "5. `quick_facts`: Array of 5 short factual bullet strings matching the Quick Facts Required Keys above (e.g. `Location: ...`, `Best time to go: ...`).\n"
@@ -261,15 +261,24 @@ class SWA_Blog {
 			$parsed['overview_html'] = '<p>' . esc_html( $brief['overview_direct_answer'] ) . '</p>';
 		}
 
+		$final_title = sanitize_text_field( (string) ( '' !== trim( (string) ( $parsed['seo_title'] ?? '' ) ) ? $parsed['seo_title'] : $parsed['title'] ) );
+		$parsed['title']     = $final_title;
+		$parsed['seo_title'] = $final_title;
+
 		$assembled_html = self::assemble_gutenberg_content( $parsed, $focus_keyword );
+
+		$final_meta_desc = self::ensure_focus_keyword_in_meta_desc(
+			sanitize_text_field( (string) ( $parsed['meta_description'] ?? '' ) ),
+			$focus_keyword
+		);
 
 		return array(
 			'focus_keyword'    => $focus_keyword,
 			'model_used'       => $used_model,
 			'brief'            => $brief,
-			'title'            => sanitize_text_field( (string) $parsed['title'] ),
-			'seo_title'        => sanitize_text_field( (string) ( $parsed['seo_title'] ?? $parsed['title'] ) ),
-			'meta_description' => sanitize_text_field( (string) ( $parsed['meta_description'] ?? '' ) ),
+			'title'            => $final_title,
+			'seo_title'        => $final_title,
+			'meta_description' => $final_meta_desc,
 			'slug'             => sanitize_title( (string) ( $parsed['slug'] ?? $focus_keyword ) ),
 			'excerpt'          => sanitize_textarea_field( (string) ( $parsed['excerpt'] ?? '' ) ),
 			'content_html'     => $assembled_html,
@@ -542,7 +551,7 @@ class SWA_Blog {
 			. "\nTASKS:\n"
 			. "1. Keep `blog_type` as `{$detected_type}`.\n"
 			. "2. Filter SERP competitors: ignore non-competitors (Wikipedia, Britannica, Tripadvisor, Yelp, Reddit, Quora, YouTube, Pinterest, Facebook, Instagram, TikTok, X, Google Maps, .gov, .edu, news aggregators). Analyze only real travel/tour/blog competitors.\n"
-			. "3. `h1_suggestion` (ENGLISH): Compelling H1 containing the Focus Keyword naturally (NOT identical to SEO title).\n"
+			. "3. `h1_suggestion` (ENGLISH): Compelling 50-60 char Title Case heading containing Focus Keyword in the first half (identical to SEO Title).\n"
 			. "4. `slug_suggestion` (ENGLISH): Short lowercase hyphenated URL slug containing Focus Keyword.\n"
 			. "5. `target_word_count` (VIETNAMESE, e.g. `~1,500 - 1,800 từ (cạnh tranh Top SERP)`): Recommended word count based on SERP depth and `{$length}`.\n"
 			. "6. `search_intent` (in VIETNAMESE): Ý định tìm kiếm thực tế (Informational/Commercial/Transactional/Mixed) và đối tượng khách quốc tế.\n"
@@ -1013,6 +1022,52 @@ class SWA_Blog {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Ensure the exact contiguous Focus Keyword phrase appears in Meta Description (<= 155 chars)
+	 * so Rank Math never reports "Focus Keyword not found in your SEO Meta Description."
+	 */
+	public static function ensure_focus_keyword_in_meta_desc( string $meta_desc, string $focus_keyword ): string {
+		$meta = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $meta_desc ) ) );
+		$kw   = trim( preg_replace( '/\s+/u', ' ', $focus_keyword ) );
+		if ( '' === $kw ) {
+			return mb_substr( $meta, 0, 155 );
+		}
+
+		$fk_cap = mb_strtoupper( mb_substr( $kw, 0, 1 ) ) . mb_substr( $kw, 1 );
+		if ( '' === $meta ) {
+			$fallback = $fk_cap . ': Check practical routes, updated prices, key highlights, and essential planning tips before your trip.';
+			if ( mb_strlen( $fallback ) > 155 ) {
+				$fallback = rtrim( (string) preg_replace( '/\s+\S*$/u', '', mb_substr( $fallback, 0, 154 ) ), '.,;:- ' ) . '.';
+			}
+			return $fallback;
+		}
+
+		$pos = mb_stripos( $meta, $kw );
+		if ( false !== $pos ) {
+			if ( mb_strlen( $meta ) <= 155 ) {
+				return $meta;
+			}
+			// If keyword is within the first 155 chars, trim cleanly at word boundary after it.
+			if ( $pos + mb_strlen( $kw ) <= 154 ) {
+				$cut = rtrim( (string) preg_replace( '/\s+\S*$/u', '', mb_substr( $meta, 0, 154 ) ), '.,;:- ' );
+				if ( mb_strlen( $cut ) >= $pos + mb_strlen( $kw ) ) {
+					return $cut . '.';
+				}
+			}
+		}
+
+		// Prepend exact Focus Keyword cleanly and trim to <= 155 chars at word boundary.
+		$meta_lc = mb_strtolower( mb_substr( $meta, 0, 1 ) ) . mb_substr( $meta, 1 );
+		$sep     = false !== mb_strpos( $meta, ':' ) ? ' - ' : ': ';
+		$joined  = $fk_cap . $sep . $meta_lc;
+		if ( mb_strlen( $joined ) <= 155 ) {
+			return $joined;
+		}
+
+		$cut = rtrim( (string) preg_replace( '/\s+\S*$/u', '', mb_substr( $joined, 0, 154 ) ), '.,;:- ' );
+		return $cut . '.';
 	}
 
 	/**

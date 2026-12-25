@@ -28,7 +28,7 @@ description: Quy tắc hoàn chỉnh tạo Meta Title và Meta Description (ti�
 ## 3. Quy Tắc Meta Description & Cổng Chống Templated Metadata
 - **Độ dài mục tiêu: 120–150 ký tự** (tối đa tuyệt đối **155 ký tự**, tương đương khoảng **780–890px**, luôn nằm gọn dưới ngưỡng **920px** của Rank Math). Tuyệt đối không viết dài >155 ký tự hoặc >900px để tránh báo đỏ / bị cắt trên SERP.
 - Viết ngắn gọn, súc tích trong **1–2 câu**; **cấm** viết mô tả dài 2–3 câu hoặc nhồi nhét liệt kê khiến vượt quá 155 ký tự / 920px.
-- **Focus Keyword xuất hiện 1 lần**, tự nhiên, ưu tiên nửa đầu (có thể viết hoa/thường linh hoạt theo câu).
+- **Focus Keyword xuất hiện 1 lần (NGUYÊN CỤM LIÊN TIẾP)**, tự nhiên, ưu tiên nửa đầu (có thể viết hoa/thường linh hoạt theo câu). **Tuyệt đối không đảo trật tự từ, tách rời hoặc diễn giải lại các từ bên trong Focus Keyword** (ví dụ Focus Keyword là `hue to hoi an private car` thì phải có nguyên cụm `hue to hoi an private car`, không viết thành `private car from hue to hoi an` vì Rank Math sẽ báo lỗi `"Focus Keyword not found in your SEO Meta Description."`).
 - Cấu trúc gợi ý: **câu mở nêu đúng nhu cầu người tìm** -> **2–3 giá trị cụ thể bài sẽ giải đáp** -> **điểm nhấn hoặc lời kêu gọi nhẹ viết riêng cho bài** (ví dụ `Plan your visit`, `Compare before you go`).
 - **Chống Templated Metadata (từ `claude-seo` `metadata_template.py` & `quality-gates.md`)**:
   - **Cấm mở đầu Meta Description bằng cách lặp lại nguyên văn Meta Title** (`description_echoes_title` / `description_duplicates_title`).
@@ -84,7 +84,7 @@ Mỗi phương án ghi kèm: số ký tự, lý do chọn (dựa trên search in
 Nếu plugin yêu cầu **1 kết quả duy nhất**, trả phương án phù hợp nhất với loại blog và bỏ phần giải thích.
 
 ## 7. Nhất Quán Với Bài Viết & Đồng Nhất Dữ Kiện (`Cross-Page Fact Consistency`)
-- Meta Title và H1 cùng ý định và cùng Focus Keyword nhưng **không trùng nguyên văn**.
+- Post Title (H1) và Meta Title **luôn giống nhau hoàn toàn** (cùng đạt chuẩn `50–60` ký tự, Title Case, chứa Focus Keyword ở nửa đầu).
 - Meta phải khớp nội dung bài: không hứa mục, bảng hay dữ liệu bài không có (đồng thời bài blog chuẩn SEO nên đạt độ sâu tối thiểu 1,300–1,500 từ theo `quality-gates.md`).
 - **Đồng nhất dữ kiện toàn site**: Năm, tên địa danh, loại vé, chính sách phải nhất quán giữa Meta, thân bài và các trang khác trên cùng website (`fact_contradictions = 0`).
 - **Tính duy nhất toàn site**: Các bài trên cùng website không dùng lặp một khuôn tiêu đề hay mô tả giống hệt; thay đổi cấu trúc để tránh trùng pattern.
@@ -92,7 +92,7 @@ Nếu plugin yêu cầu **1 kết quả duy nhất**, trả phương án phù h�
 
 ## 8. Kiểm Tra Trước Khi Trả Kết Quả
 - [ ] Title `50–60` ký tự (`<= 580px`), Description `120–150` ký tự (tối đa tuyệt đối `155` ký tự / `<= 900px`, đã đếm thực tế cả dấu cách).
-- [ ] Focus Keyword có trong Title (nửa đầu) và trong Description (1 lần).
+- [ ] Focus Keyword có trong Title (nửa đầu) và trong Description (**đúng nguyên cụm từ liên tiếp**, không bị đảo/tách từ, khớp kiểm tra của Rank Math).
 - [ ] Không lặp lại nguyên văn Title ở đầu Description; không dùng CTA rập khuôn toàn site; không nối đuôi thương hiệu vào Description.
 - [ ] Không có `—`, `–`, emoji, ngoặc kép bao quanh.
 - [ ] Không có cụm từ cấm, không có so sánh tuyệt đối thiếu căn cứ.

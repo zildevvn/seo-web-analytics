@@ -15,7 +15,7 @@ Trước khi viết, đảm bảo bài viết đạt cả 3 tiêu chí Helpful C
 
 ## 2. Phân Tích Search Intent, H1, Slug & Giọng Văn
 - **Search Intent & SXO**: Xác định đúng intent (thông tin, so sánh, hướng dẫn chi tiết hay đặt dịch vụ). Đưa ý chính ra sớm, bố cục thoáng, dễ quét trên mobile (`3–4` dòng / `40–70` từ mỗi đoạn `<!-- wp:paragraph -->`).
-- **H1**: Duy nhất 1 `<h1>`, chứa Focus Keyword tự nhiên, cùng intent nhưng **không trùng nguyên văn** với Meta Title.
+- **H1 (Post Title)**: Duy nhất 1 `<h1>`, **luôn giống hệt Meta Title** (`50–60` ký tự, Title Case, chứa Focus Keyword ở nửa đầu).
 - **Slug**: Chữ thường, ngắn gọn, nối bằng `-`, chứa Focus Keyword, bỏ stop word thừa (VD: `hoi-an-cooking-class`).
 - **Giọng văn**: Tự nhiên, chân thật, giàu kinh nghiệm (`visitors often`, `most travelers find`), thay đổi nhịp điệu câu, giải quyết đúng băn khoăn khách quốc tế (thanh toán VND, thời tiết, giờ mở cửa, di chuyển).
 - **Bôi đậm Focus Keyword bằng `<b>...</b>` (áp dụng cho mọi loại blog)**: Khi Từ khóa chính (Focus Keyword) xuất hiện trong nội dung đoạn văn (`<p>`, `<li>`) của Mở bài, Thân bài hoặc Kết bài, phải bọc bằng thẻ `<b>...</b>` (không bọc trong thẻ Heading `<h1>`–`<h4>` hoặc thẻ link `<a>`).

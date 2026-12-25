@@ -78,7 +78,7 @@ Mỗi bản phân tích phải chỉ ra **3–4 khoảng trống cụ thể** th
 
 ## 7. Chiến Lược Từ Khóa (`keyword-density` — Không Ép `%`)
 
-- **Focus Keyword**: Bắt buộc xuất hiện tự nhiên ở **Title (nửa đầu)**, **H1 (nửa đầu, không trùng Title)**, **Slug**, **Meta Description**, và **câu đầu tiên của đoạn Overview (`overview_direct_answer` / `overview_html`, đúng 3 câu ~40–65 từ, mở trực tiếp bằng Focus Keyword và trả lời thẳng Search Intent chuẩn AI Overview)**. Chỉ cần xuất hiện tự nhiên ở **1–2 `<h2>`**, không nhồi vào mọi `<h2>`/`<h3>`.
+- **Focus Keyword**: Bắt buộc xuất hiện tự nhiên ở **Title & H1 (luôn giống nhau hoàn toàn, Focus Keyword ở nửa đầu)**, **Slug**, **Meta Description**, và **câu đầu tiên của đoạn Overview (`overview_direct_answer` / `overview_html`, đúng 3 câu ~40–65 từ, mở trực tiếp bằng Focus Keyword và trả lời thẳng Search Intent chuẩn AI Overview)**. Chỉ cần xuất hiện tự nhiên ở **1–2 `<h2>`**, không nhồi vào mọi `<h2>`/`<h3>`.
 - **Secondary Keywords (5–8 cụm tiếng Anh)**: Phân bổ vào các `<h2>`/`<h3>` và thân bài.
 - **Semantic Terms (6–10 thuật ngữ tiếng Anh)**: Bao phủ các khái niệm, địa danh, phương tiện, trải nghiệm liên quan để tăng độ phủ ngữ nghĩa tự nhiên.
 

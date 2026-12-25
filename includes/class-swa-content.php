@@ -752,6 +752,14 @@ class SWA_Content {
 		$ai_data    = null;
 		$gemini_key = trim( (string) get_option( 'swa_gemini_api_key', '' ) );
 		if ( '' !== $gemini_key ) {
+			$focus_kw   = $top_kw;
+			foreach ( SWA_DB::get_site_links( $site_id ) as $lk ) {
+				$lk_arr = is_object( $lk ) ? get_object_vars( $lk ) : (array) $lk;
+				if ( SWA_Sync::normalize_path( (string) ( $lk_arr['url'] ?? '' ) ) === $norm_path && ! empty( $lk_arr['primary_keyword'] ) ) {
+					$focus_kw = trim( (string) $lk_arr['primary_keyword'] );
+					break;
+				}
+			}
 			$clean_html = preg_replace( '/<(script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
 			$excerpt    = mb_substr( trim( preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) $clean_html ) ) ), 0, 2500 );
 			$q_lines    = array();
@@ -763,9 +771,11 @@ class SWA_Content {
 				. "Analyze why this webpage has HIGH Impressions but LOW CTR, and generate click-winning rewrites.\n"
 				. "LANGUAGE RULES:\n"
 				. "- Write `diagnosis` and `action_checklist` and `rich_snippet_idea` in VIETNAMESE.\n"
-				. "- Write `title_variants` (each <= 60 chars) and `meta_variants` (each 130-155 chars) in the SAME language as the webpage.\n"
+				. "- Write `title_variants` (each <= 60 chars) and `meta_variants` (each 120-155 chars) in the SAME language as the webpage.\n"
+				. ( '' !== $focus_kw ? "- Each `meta_variants[].meta` MUST contain the EXACT contiguous Focus Keyword phrase `{$focus_kw}` (case-insensitive; do NOT split or reorder words inside `{$focus_kw}`).\n" : '' )
 				. "- ANTI-AI RULES (WP:AISIGNS): Avoid AI buzzwords (`delve`, `vibrant`, `unveil`, `embark`, `crucial`, `tapestry`), inflated claims (`testament`, `ultimate`, `must-visit`), negative parallelisms (`not just X, it's Y`), and `—`/`–`.\n"
 				. "URL: {$url}\n"
+				. ( '' !== $focus_kw ? "Target Focus Keyword: {$focus_kw}\n" : '' )
 				. "Current Title ({$title_len} chars): {$title}\n"
 				. "Current Meta ({$meta_len} chars): {$meta_desc}\n"
 				. "H1: {$h1}\n"
@@ -807,6 +817,14 @@ class SWA_Content {
 				$raw_txt = (string) ( $body['candidates'][0]['content']['parts'][0]['text'] ?? '' );
 				$parsed  = json_decode( $raw_txt, true );
 				if ( is_array( $parsed ) && ! empty( $parsed['title_variants'] ) ) {
+					if ( '' !== $focus_kw && ! empty( $parsed['meta_variants'] ) && is_array( $parsed['meta_variants'] ) && class_exists( 'SWA_Blog' ) ) {
+						foreach ( $parsed['meta_variants'] as &$mv ) {
+							if ( is_array( $mv ) && isset( $mv['meta'] ) ) {
+								$mv['meta'] = SWA_Blog::ensure_focus_keyword_in_meta_desc( (string) $mv['meta'], $focus_kw );
+							}
+						}
+						unset( $mv );
+					}
 					$ai_data = $parsed;
 				}
 			}

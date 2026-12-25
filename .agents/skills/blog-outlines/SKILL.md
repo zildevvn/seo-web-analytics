@@ -139,7 +139,7 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
   - **Zero Fact Contradictions / No Scope Drift**: Khoảng cách (`km/miles`), thời gian chạy thuần túy vs door-to-door, giá theo người vs theo xe, và phương tiện có hoạt động hay không phải **đồng nhất 100%** giữa Quick Facts, Overview, Bảng so sánh, thân bài, Lịch trình, FAQ và Conclusion.
   - **Nguồn & Mốc cập nhật**: Trích dẫn nguồn đáng tin cậy (hãng vận hành chính thức, đường sắt, mốc khoảng cách đường bộ) kèm mốc `as of [Month Year]` cho giá/lịch trình; thiếu dữ kiện thì ghi `"cần xác nhận"`. Dùng chi tiết vận hành thực tế (điểm đón/trả, hành lý, chặng chuyển tiếp, địa hình/thời tiết) thay vì bịa trải nghiệm `"I/we"`.
 - **Meta, Title & Internal Linking (`quality-gates` + `on-page-and-content`)**:
-  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, nêu tuyến/lựa chọn/kết quả, không trùng H1); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
+  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, nêu tuyến/lựa chọn/kết quả, giống hệt Post Title H1); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
   - Chèn **2–4 Internal Link thực tế** với anchor text mô tả tự nhiên tới trang hướng dẫn điểm đến (`[Origin]`/`[Destination]`), dịch vụ xe riêng/transfer hoặc tour dừng chân trên tuyến.
 - **Các `<h2>` chính đánh số** (các `<h3>` con đánh số phân cấp `1.1`, `1.2`, `2.1`, `2.2`...):
   1. `1. How Far Is [Origin] from [Destination]?` *(mở bằng đoạn GEO 40–65 từ)*
@@ -193,7 +193,7 @@ Duyệt theo thứ tự ưu tiên từ trên xuống dưới dựa trên **cụm
   - **Nguồn, Mốc cập nhật & Chi tiết vận hành**: Trích dẫn nguồn đáng tin cậy (BQL khu bảo tồn biển/vườn quốc gia, đơn vị vận hành tour/trung tâm lặn, dữ liệu khí tượng/thủy văn) kèm mốc `as of [Month Year]` cho giá/phí bảo tồn/lịch tour; thiếu dữ kiện thì ghi `"cần xác nhận"`. Ground E-E-A-T bằng chi tiết vận hành thực tế (điều kiện sóng/tầm nhìn, thiết bị, briefing, bến tàu/điểm đón, phí bảo tồn) thay vì bịa trải nghiệm `"I/we"`.
   - **Eco-Marine Compliance (Bắt buộc)**: Tuyệt đối tuân thủ quy tắc bảo tồn sinh thái biển — **KHÔNG** cho cá ăn (`no fish feeding`), **KHÔNG** chạm/giẫm/đứng lên san hô (`no touching/standing on coral`), dùng kem chống nắng thân thiện rạn san hô (`reef-safe sunscreen`), không xả rác xuống biển.
 - **Meta, Title & Internal Linking (`quality-gates` + `on-page-and-content`)**:
-  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, không trùng H1, không ghi giá cụ thể); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
+  - `seo_title` (50–60 ký tự, Title Case, Focus Keyword ở nửa đầu, giống hệt Post Title H1, không ghi giá cụ thể); `meta_description` (120–155 ký tự, câu chủ động, chứa Focus Keyword, không lặp lại nguyên văn Title, không dùng CTA sáo rỗng).
   - Chèn **2–4 Internal Link thực tế** với anchor text mô tả tự nhiên tới trang hướng dẫn điểm đến, tour đảo/snorkeling/diving hoặc dịch vụ đưa đón cảng/bến tàu liên quan trên website.
 - **Các `<h2>` chính đánh số** (các `<h3>` con đánh số phân cấp `1.1`, `1.2`, `2.1`, `2.2`...; chỉ dùng `<h3>` khi `<h2>` có từ 2 mục con trở lên; mỗi `<h3>` dài `90–140` từ):
   1. `1. What Is [Activity] in [Destination]?` *(mở bằng đoạn GEO 40–65 từ)*
