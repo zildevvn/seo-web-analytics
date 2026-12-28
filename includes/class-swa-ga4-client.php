@@ -500,6 +500,7 @@ class SWA_GA4_Client {
 				array( 'name' => 'pagePath' ),
 				array( 'name' => 'eventName' ),
 				array( 'name' => 'sessionDefaultChannelGroup' ),
+				array( 'name' => 'dateHourMinute' ),
 			),
 			'metrics'         => array(
 				array( 'name' => 'eventCount' ),
@@ -522,7 +523,7 @@ class SWA_GA4_Client {
 					'desc'   => true,
 				),
 			),
-			'limit'           => (string) max( $limit, 150 ),
+			'limit'           => (string) max( $limit, 500 ),
 		);
 
 		$response = wp_remote_post(
@@ -556,19 +557,27 @@ class SWA_GA4_Client {
 				$raw_p   = (string) ( $d_vals[0]['value'] ?? '/' );
 				$ev_name = (string) ( $d_vals[1]['value'] ?? '' );
 				$channel = (string) ( $d_vals[2]['value'] ?? '' );
+				$raw_dt  = (string) ( $d_vals[3]['value'] ?? '' );
 				if ( '' === $ev_name ) {
 					continue;
+				}
+				$fmt_dt = '';
+				if ( preg_match( '/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/', $raw_dt, $dtm ) ) {
+					$fmt_dt = $dtm[3] . '/' . $dtm[2] . '/' . $dtm[1] . ' ' . $dtm[4] . ':' . $dtm[5];
 				}
 				$norm_p = SWA_Sync::normalize_path( $raw_p );
 				$key    = $norm_p . '|' . $ev_name;
 				if ( ! isset( $agg[ $key ] ) ) {
 					$agg[ $key ] = array(
-						'page_path'      => $norm_p,
-						'event_name'     => $ev_name,
-						'event_count'    => 0,
-						'organic_count'  => 0,
-						'key_events'     => 0,
-						'users'          => 0,
+						'page_path'       => $norm_p,
+						'event_name'      => $ev_name,
+						'event_count'     => 0,
+						'organic_count'   => 0,
+						'key_events'      => 0,
+						'users'           => 0,
+						'last_clicked_at' => '',
+						'click_times'     => array(),
+						'_raw_times'      => array(),
 					);
 				}
 				$cnt = (int) ( $m_vals[0]['value'] ?? 0 );
@@ -580,8 +589,22 @@ class SWA_GA4_Client {
 				if ( 0 === strcasecmp( $channel, 'Organic Search' ) ) {
 					$agg[ $key ]['organic_count'] += $cnt;
 				}
+				if ( '' !== $fmt_dt ) {
+					$agg[ $key ]['_raw_times'][ $raw_dt ] = $fmt_dt;
+				}
 			}
 		}
+
+		foreach ( $agg as &$item ) {
+			if ( ! empty( $item['_raw_times'] ) ) {
+				krsort( $item['_raw_times'], SORT_STRING );
+				$top_times               = array_slice( array_values( $item['_raw_times'] ), 0, 5 );
+				$item['last_clicked_at'] = $top_times[0];
+				$item['click_times']     = $top_times;
+			}
+			unset( $item['_raw_times'] );
+		}
+		unset( $item );
 
 		$rows = array_values( $agg );
 		usort( $rows, static fn( $a, $b ) => $b['event_count'] <=> $a['event_count'] );

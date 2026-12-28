@@ -103,7 +103,7 @@ class SWA_Roadmap {
 			++$stages[ $stage_key ]['total'];
 			if ( 'done' === $act['status'] || 'closed' === $act['status'] ) {
 				++$stages[ $stage_key ]['done'];
-			} elseif ( 'in_progress' === $act['status'] ) {
+			} elseif ( 'in_progress' === $act['status'] || 'rework' === $act['status'] ) {
 				++$stages[ $stage_key ]['in_prog'];
 			}
 		}

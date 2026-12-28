@@ -66,3 +66,19 @@ Whenever modifying `SWA_Blog` or Tab 10 (`10. Tạo Blog AI`):
    - Follow `.agents/skills/blog-content-writer/SKILL.md` (Who/How/Why test, natural keyword usage without forced `%` density, no word-padding, Cross-Page Fact Consistency, eco-friendly rules) and `.agents/skills/blog-outlines/SKILL.md` (classify Focus Keyword into the matching blog type outline before drafting).
 6. **Anti-AI Writing Standard (Wikipedia `WP:AISIGNS`)**:
    - All blog/content prompts (`SWA_Blog`, `SWA_Content`) must explicitly forbid Wikipedia `WP:AISIGNS` tells: inflated symbolism (`testament`, `pivotal`, `rich cultural heritage`, `enduring legacy`), AI buzzwords (`delve`, `intricate`, `tapestry`, `underscore`, `landscape`, `foster`, `vibrant`, `bustling`, `nestled`), trailing `-ing` participial tack-ons (`...thereby highlighting...`), negative parallelisms (`It's not just X; it's Y`), mechanical Rule-of-Three triplets, formulaic throat-clearing, and `—`/`–` dashes.
+
+
+# Actionable Copy-Paste Fix & Solution Rules
+
+Whenever building or modifying any tab, modal, or AI prompt in `seo-web-analytics` that generates SEO/CRO fixes, solutions, or action steps (e.g., Tab 03 Low CTR, Tab 03 Top 10 Push, Tab 04 Action Plan P1–P4):
+
+1. **Scan Actual Page Content Before Suggesting Fixes**:
+   - Never ask the user to manually inspect their page to figure out what to edit. Always crawl and extract the live page elements relevant to the fix (`Title`, `Meta Description`, `H1`, actual `H2`/`H3` headings from main content, `JSON-LD` schemas, target paragraphs, or missing sections).
+2. **Output Copy-Paste-Ready Deliverables (Not Generic Advice)**:
+   - Never stop at vague instructions like `"Tối ưu hóa thẻ H2 bằng cách thêm từ khóa..."` or `"Bổ sung FAQ Schema..."`.
+   - AI/solution generators must output **ready-to-paste** content in the webpage's language alongside **Sao chép** (Copy) buttons:
+     - **Rewrites (`rewrite`):** Show the exact current element (`H2 hiện tại`, `Title hiện tại`, etc.) paired with the new copy-ready replacement (`H2 mới đề xuất`, `Title mới`, etc.).
+     - **Additions (`add`):** Provide the exact new heading/section title AND a ready-to-paste short opening paragraph (1–2 sentences) or valid JSON-LD/Gutenberg snippet.
+     - **Internal Links:** Specify the exact source URL, target section/paragraph context, and copy-ready anchor text / sentence.
+3. **Fresh Cache Invalidation on New Fix Fields**:
+   - When adding a new actionable/copy-ready field to a cached analyzer (e.g., `h2_suggestions`), update the cache validation check so stale cached entries missing the new field automatically re-scan once.

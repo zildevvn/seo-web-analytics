@@ -500,6 +500,7 @@ class SWA_Admin
 									<tr>
 										<th><?php esc_html_e('Trang (URL)', 'seo-web-analytics'); ?></th>
 										<th><?php esc_html_e('Nhóm / Sự kiện', 'seo-web-analytics'); ?></th>
+										<th><?php esc_html_e('Click gần nhất', 'seo-web-analytics'); ?></th>
 										<th class="is-num"><?php esc_html_e('Tổng lần click', 'seo-web-analytics'); ?></th>
 										<th class="is-num"><?php esc_html_e('Organic Search (SEO)', 'seo-web-analytics'); ?></th>
 										<th class="is-num"><?php esc_html_e('Chuyển đổi', 'seo-web-analytics'); ?></th>
@@ -796,6 +797,7 @@ class SWA_Admin
 											style="min-width:160px;height:34px!important;">
 											<option value="ALL"><?php esc_html_e('Tất cả trạng thái', 'seo-web-analytics'); ?>
 											</option>
+											<option value="rework"><?php esc_html_e('Cần làm lại', 'seo-web-analytics'); ?></option>
 											<option value="todo"><?php esc_html_e('Cần làm', 'seo-web-analytics'); ?></option>
 											<option value="in_progress"><?php esc_html_e('Đang triển khai', 'seo-web-analytics'); ?>
 											</option>
@@ -1331,6 +1333,7 @@ class SWA_Admin
 									<label
 										for="swa-act-status"><?php esc_html_e('3. Trạng thái triển khai', 'seo-web-analytics'); ?></label>
 									<select id="swa-act-status">
+										<option value="rework">Cần làm lại</option>
 										<option value="todo">Cần làm</option>
 										<option value="in_progress">Đang triển khai</option>
 										<option value="done">Hoàn thành</option>
@@ -1628,6 +1631,9 @@ class SWA_Admin
 																style="min-width:160px;height:34px!important;">
 																<option value="ALL">
 																	<?php esc_html_e('Tất cả trạng thái', 'seo-web-analytics'); ?>
+																</option>
+																<option value="rework">
+																	<?php esc_html_e('Cần làm lại', 'seo-web-analytics'); ?>
 																</option>
 																<option value="todo">
 																	<?php esc_html_e('Cần làm', 'seo-web-analytics'); ?>
@@ -2467,6 +2473,7 @@ class SWA_Admin
 		$opp_page2 = array();
 		$opp_top10 = array();
 		$opp_low_ctr = array();
+		$opp_low_ctr_by_url = array();
 		$opp_content_gap = array();
 		$opp_cannibal = array();
 		$seen_cannibal = array();
@@ -2541,7 +2548,29 @@ class SWA_Admin
 				$opp_top10[] = $item;
 			}
 			if (in_array('low_ctr', $buckets, true)) {
-				$opp_low_ctr[] = $item;
+				$lk_key = '' !== $item['page_path'] ? $item['page_path'] : $item['page_url'];
+				if (!isset($opp_low_ctr_by_url[$lk_key])) {
+					$entry = $item;
+					$entry['extra_queries'] = array();
+					$entry['total_clicks'] = $c_clicks;
+					$entry['total_impressions'] = $c_impr;
+					$opp_low_ctr_by_url[$lk_key] = $entry;
+				} else {
+					$opp_low_ctr_by_url[$lk_key]['total_clicks'] += $c_clicks;
+					$opp_low_ctr_by_url[$lk_key]['total_impressions'] += $c_impr;
+					$prev_main_q = (string) $opp_low_ctr_by_url[$lk_key]['query'];
+					if ($p_score > (float) $opp_low_ctr_by_url[$lk_key]['priority_score']) {
+						if ('' !== $prev_main_q && $prev_main_q !== $item['query']) {
+							$opp_low_ctr_by_url[$lk_key]['extra_queries'][] = $prev_main_q;
+						}
+						$opp_low_ctr_by_url[$lk_key]['query'] = $item['query'];
+						$opp_low_ctr_by_url[$lk_key]['intent'] = $item['intent'];
+						$opp_low_ctr_by_url[$lk_key]['priority_score'] = $p_score;
+						$opp_low_ctr_by_url[$lk_key]['page_url'] = $item['page_url'];
+					} elseif ('' !== $item['query'] && $item['query'] !== $prev_main_q) {
+						$opp_low_ctr_by_url[$lk_key]['extra_queries'][] = $item['query'];
+					}
+				}
 			}
 			// Content Gap: Query with >= 50 impressions ranking deep (> 20) OR ranking on generic root '/' for non-navigational query.
 			if ($c_impr >= 50 && ($c_pos > 20.0 || ('/' === $item['page_path'] && 'navigational' !== $intent && $c_pos > 10.0))) {
@@ -2555,6 +2584,16 @@ class SWA_Admin
 					'urls' => array_values($query_pages[$qh]),
 				);
 			}
+		}
+
+		foreach ($opp_low_ctr_by_url as $entry) {
+			$t_impr = (int) $entry['total_impressions'];
+			$t_clicks = (int) $entry['total_clicks'];
+			$entry['impressions'] = $t_impr;
+			$entry['clicks'] = $t_clicks;
+			$entry['ctr'] = $t_impr > 0 ? round(($t_clicks / $t_impr) * 100, 2) : 0.0;
+			$entry['extra_queries'] = array_values(array_unique(array_filter($entry['extra_queries'])));
+			$opp_low_ctr[] = $entry;
 		}
 
 		$sort_by_score = static fn($a, $b) => $b['priority_score'] <=> $a['priority_score'];

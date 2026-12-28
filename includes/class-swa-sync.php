@@ -541,6 +541,7 @@ class SWA_Sync
 			'rent',
 			'rental',
 			'hire',
+			'charter',
 			'reserve',
 			'deal',
 			'discount',
@@ -1031,7 +1032,7 @@ class SWA_Sync
 					if (!empty($cro_fixes)) {
 						$conv_solution = implode('. ', $cro_fixes) . '.';
 					} elseif ($has_comm || $is_bofu_page) {
-						$conv_solution = 'Trang đang đón đúng khách có nhu cầu đặt/mua nhưng thiếu điểm chốt: đưa bảng giá tóm tắt, nút Đặt Tour & nút Chat WhatsApp nổi lên ngay màn hình đầu tiên (Above the fold), rút gọn đoạn mở bài dưới 3 dòng.';
+						$conv_solution = 'Trang đã có CTA/giá/trust cơ bản ở Hero nhưng vẫn 0 chuyển đổi: kiểm tra lại gắn sự kiện chuyển đổi GA4 (Key Events) cho form/nút đặt, giảm ma sát đặt tour (hiển thị widget đặt tour/giữ chỗ hoặc chat nổi thay vì chỉ cuộn xuống form cuối trang), và kiểm tra hiển thị Above-the-fold trên mobile.';
 					} else {
 						$conv_solution = 'Trang đang đón khách tìm hiểu thông tin (Informational) nên thoát nhanh: chèn ngay khối "Tour gợi ý liên quan" + nút tư vấn WhatsApp ở sau đoạn 1 và giữa bài để dẫn khách sang trang đặt dịch vụ.';
 					}
@@ -1043,7 +1044,7 @@ class SWA_Sync
 					$conv_cause = !empty($cro_gaps)
 						? implode('; ', $cro_gaps) . '.'
 						: (($has_comm || $is_bofu_page)
-							? 'Khách có ý định mua nhưng thiếu bảng giá/CTA rõ ràng ở đầu trang.'
+							? 'Hero đã có CTA/giá cơ bản nhưng chưa ghi nhận Key Event (0 chuyển đổi) — cần kiểm tra tracking GA4, ma sát form đặt tour và trải nghiệm mobile Above-the-fold.'
 							: 'Khách tìm thông tin đọc xong rồi thoát vì thiếu khối điều hướng sang tour/dịch vụ liên quan.');
 
 					if (
@@ -1649,11 +1650,29 @@ class SWA_Sync
 
 		$matched_pk       = 0;
 		$missing_specific = array();
+		$stem_token       = static function ( string $t ): string {
+			if ( mb_strlen( $t ) >= 4 && preg_match( '/s$/u', $t ) && ! preg_match( '/ss$/u', $t ) ) {
+				return mb_substr( $t, 0, -1 );
+			}
+			return $t;
+		};
+		$q_stems          = array_map( $stem_token, $q_tokens );
+		$pk_stems         = array_map( $stem_token, $pk_tokens );
+
 		foreach ( $pk_tokens as $pt ) {
-			if ( in_array( $pt, $q_tokens, true ) || false !== mb_strpos( (string) $q_compact, $pt ) ) {
+			$pt_stem = $stem_token( $pt );
+			if ( in_array( $pt, $q_tokens, true ) || in_array( $pt_stem, $q_stems, true ) || false !== mb_strpos( (string) $q_compact, $pt ) ) {
 				++$matched_pk;
 			} else {
 				$missing_specific[] = $pt;
+			}
+		}
+
+		$extra_q_tokens = array();
+		foreach ( $q_tokens as $qt ) {
+			$qt_stem = $stem_token( $qt );
+			if ( ! in_array( $qt, $pk_tokens, true ) && ! in_array( $qt_stem, $pk_stems, true ) && false === mb_strpos( (string) $pk_compact, $qt ) ) {
+				$extra_q_tokens[] = $qt;
 			}
 		}
 
@@ -1668,21 +1687,39 @@ class SWA_Sync
 				continue;
 			}
 			$cand_kw = trim( (string) ( $cand_row['primary_keyword'] ?? '' ) );
-			$cand_kw = '' !== $cand_kw ? $cand_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $cand_path ) );
-			$cand_tk = $tokenize( $cand_kw );
-			$sc      = ( '/' === $cand_path ) ? 2 : 0;
-			if ( '' !== $cand_kw && mb_strtolower( $cand_kw ) === mb_strtolower( trim( $query ) ) ) {
+			$cand_kw      = '' !== $cand_kw ? $cand_kw : trim( str_replace( array( '/', '-', '_' ), ' ', $cand_path ) );
+			$cand_tk      = $tokenize( $cand_kw );
+			$cand_stems   = array_map( $stem_token, $cand_tk );
+			$cand_compact = (string) preg_replace( '/\s+/u', '', mb_strtolower( $cand_kw ) );
+			$is_exact_c   = '' !== $cand_kw && mb_strtolower( $cand_kw ) === mb_strtolower( trim( $query ) );
+
+			$q_matched_c = 0;
+			foreach ( $q_tokens as $qt ) {
+				$qt_stem = $stem_token( $qt );
+				if ( in_array( $qt, $cand_tk, true ) || in_array( $qt_stem, $cand_stems, true ) || ( '' !== $cand_compact && false !== mb_strpos( $cand_compact, $qt ) ) ) {
+					++$q_matched_c;
+				}
+			}
+			$c_matched_q = 0;
+			foreach ( $cand_tk as $ct ) {
+				$ct_stem = $stem_token( $ct );
+				if ( in_array( $ct, $q_tokens, true ) || in_array( $ct_stem, $q_stems, true ) || ( '' !== $q_compact && false !== mb_strpos( (string) $q_compact, $ct ) ) ) {
+					++$c_matched_q;
+				}
+			}
+
+			$q_cov = ! empty( $q_tokens ) ? ( $q_matched_c / count( $q_tokens ) ) : 0.0;
+			$c_cov = ! empty( $cand_tk ) ? ( $c_matched_q / count( $cand_tk ) ) : 0.0;
+			if ( ! $is_exact_c && ( $q_cov < 0.6 || $c_cov < 0.6 || $q_matched_c < min( 2, count( $q_tokens ) ) ) ) {
+				continue;
+			}
+
+			$sc = ( $q_matched_c * 2 ) - max( 0, count( $cand_tk ) - $c_matched_q );
+			if ( $is_exact_c ) {
 				$sc += 10;
 			}
-			foreach ( $q_tokens as $qt ) {
-				if ( in_array( $qt, $cand_tk, true ) || false !== mb_strpos( preg_replace( '/\s+/u', '', mb_strtolower( $cand_kw ) ), $qt ) ) {
-					$sc += 2;
-				}
-			}
-			foreach ( $cand_tk as $ct ) {
-				if ( ! in_array( $ct, $q_tokens, true ) && false === mb_strpos( (string) $q_compact, $ct ) ) {
-					--$sc;
-				}
+			if ( '/' === $cand_path ) {
+				++$sc;
 			}
 			if ( $sc > $best_score ) {
 				$best_score      = $sc;
@@ -1698,6 +1735,15 @@ class SWA_Sync
 			if ( $overlap_ratio < 0.6 && false === mb_strpos( (string) $q_compact, (string) $pk_compact ) ) {
 				$aligned   = false;
 				$reasons[] = "Không khớp Focus Keyword từ WP-Admin ('{$manual_kw}')";
+			} elseif ( ! empty( $missing_specific ) && ! empty( $extra_q_tokens ) && ( count( $pk_tokens ) <= 3 || $overlap_ratio < 0.75 ) && false === mb_strpos( (string) $q_compact, (string) $pk_compact ) ) {
+				$aligned   = false;
+				$reasons[] = "Query lệch chủ đề/dịch vụ trọng tâm so với Focus Keyword WP-Admin ('{$manual_kw}': thiếu '" . implode( ', ', array_slice( $missing_specific, 0, 2 ) ) . "', lệch sang '" . implode( ', ', array_slice( $extra_q_tokens, 0, 2 ) ) . "')";
+			}
+		} elseif ( 'slug_guardrail' === $kw_source && '/' !== $page_path && count( $pk_tokens ) >= 2 ) {
+			$overlap_ratio = $matched_pk / count( $pk_tokens );
+			if ( ! empty( $missing_specific ) && ! empty( $extra_q_tokens ) && ( count( $pk_tokens ) <= 3 || $overlap_ratio < 0.75 ) && false === mb_strpos( (string) $q_compact, (string) $pk_compact ) ) {
+				$aligned   = false;
+				$reasons[] = "Query lệch chủ đề/dịch vụ so với URL slug ('{$effective_kw}': thiếu '" . implode( ', ', array_slice( $missing_specific, 0, 2 ) ) . "', lệch sang '" . implode( ', ', array_slice( $extra_q_tokens, 0, 2 ) ) . "')";
 			}
 		}
 
@@ -2272,7 +2318,7 @@ class SWA_Sync
 
 	/**
 	 * Re-scan live HTML/CRO/Keyword-Mapping diagnostics for a completed task that failed
-	 * post-fix measurement criteria, update its cause & solution, and reopen it to 'todo'.
+	 * post-fix measurement criteria, update its cause & solution, and reopen it to 'rework'.
 	 */
 	public static function rescan_and_reopen_action( int $action_id, int $days = 28 ): array {
 		$task = SWA_DB::get_action( $action_id );
@@ -2340,7 +2386,7 @@ class SWA_Sync
 			$new_cause = trim( "[Mở lại sau kiểm tra đo lường chưa đạt]\n" . $new_cause );
 		}
 
-		$ok = SWA_DB::reopen_action( $action_id, $new_cause, $new_solution, 'todo' );
+		$ok = SWA_DB::reopen_action( $action_id, $new_cause, $new_solution, 'rework' );
 		if ( ! $ok ) {
 			return array(
 				'ok'      => false,
@@ -2353,7 +2399,7 @@ class SWA_Sync
 		return array(
 			'ok'              => true,
 			'action_id'       => $action_id,
-			'status'          => 'todo',
+			'status'          => 'rework',
 			'cause'           => $new_cause,
 			'solution'        => $new_solution,
 			'post_fix_report' => $report,
@@ -3134,40 +3180,90 @@ class SWA_Sync
 	}
 
 	/**
+	 * Build a clean body/main HTML string preserving Hero sections (even if wrapped in <header> with <h1>)
+	 * while removing <head>, <nav>, <footer>, <aside>, <script>, <style>, <noscript>, <svg>, and comments.
+	 */
+	public static function extract_body_without_chrome( string $html ): string {
+		$body = $html;
+		if ( preg_match( '/<body\b[^>]*>(.*?)<\/body>/is', $html, $bm ) ) {
+			$body = $bm[1];
+		} else {
+			$stripped_head = preg_replace( '/<head\b[^>]*>.*?<\/head>/is', ' ', $body );
+			if ( is_string( $stripped_head ) ) {
+				$body = $stripped_head;
+			}
+		}
+		$stripped_chrome = preg_replace( '/<(footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>|<!--.*?-->/is', ' ', $body );
+		if ( is_string( $stripped_chrome ) ) {
+			$body = $stripped_chrome;
+		}
+		$stripped_hdr = preg_replace_callback(
+			'/<header\b([^>]*)>.*?<\/header>/is',
+			static function ( $m ) {
+				$chunk = $m[0];
+				$attrs = $m[1] ?? '';
+				if ( false !== stripos( $chunk, '<h1' ) || preg_match( '/\b(hero|entry-header|page-header|tour-header)\b/i', $attrs ) ) {
+					return $chunk;
+				}
+				return ' ';
+			},
+			$body
+		);
+		if ( is_string( $stripped_hdr ) ) {
+			$body = $stripped_hdr;
+		}
+		return $body;
+	}
+
+	/**
+	 * Extract the lean above-the-fold HTML slice (anchored around <h1> when present, with noisy attributes stripped).
+	 */
+	private static function get_above_fold_html( string $body_html ): string {
+		$lean_res = preg_replace( '/\s+(?:srcset|sizes|style|data-[a-z0-9_-]+)=("[^"]*"|\'[^\']*\')/is', '', $body_html );
+		$lean     = is_string( $lean_res ) ? $lean_res : $body_html;
+		$start    = 0;
+		$h1_pos   = mb_stripos( $lean, '<h1', 0, 'UTF-8' );
+		if ( false !== $h1_pos ) {
+			$start = max( 0, $h1_pos - 2500 );
+		}
+		return mb_substr( $lean, $start, 14000, 'UTF-8' );
+	}
+
+	/**
 	 * Extract SXO & Conversion readiness signals from raw HTML and stripped main HTML.
 	 */
 	public static function extract_cro_signals( string $html, string $main_html = '' ): array {
+		$hero_scope = self::extract_body_without_chrome( $html );
 		if ( '' === $main_html ) {
-			$stripped  = preg_replace( '/<(header|footer|nav|aside|script|style|noscript|svg)[^>]*>.*?<\/\1>/is', ' ', $html );
-			$main_html = is_string( $stripped ) ? $stripped : $html;
+			$main_html = $hero_scope;
 		}
 
-		$cta_pattern = '/(<(?:a|button)\b[^>]*>(?:(?!<\/(?:a|button)>).){0,260}(?:book|reserve|enquire|inquire|quote|whatsapp|zalo|contact|buy|order|đặt|liên hệ|tư vấn|báo giá|nhận ưu đãi)(?:(?!<\/(?:a|button)>).){0,120}<\/(?:a|button)>|href=["\'](?:https?:\/\/(?:wa\.me|api\.whatsapp\.com|zalo\.me|m\.me)|tel:)[^"\']*["\'])/is';
-		$cta_count   = preg_match_all( $cta_pattern, $main_html );
-		$above_fold  = mb_substr( $main_html, 0, 6500 );
+		$cta_pattern = '/(<(?:a|button)\b[^>]*>(?:(?!<\/(?:a|button)>).){0,450}(?:book(?:\s+this\s+tour|\s+now)?|reserve|enquire|inquire|quote|whatsapp|zalo|contact|buy|order|check\s+availability|get\s+quote|đặt(?:\s+tour|\s+ngay)?|liên\s+hệ|tư\s+vấn|báo\s+giá|nhận\s+ưu\s+đãi)(?:(?!<\/(?:a|button)>).){0,150}<\/(?:a|button)>|<a\b[^>]*href=["\'](?:[^"\']*#[^"\']*(?:book|form|order|reserve|enquire|contact)[^"\']*|(?:https?:\/\/(?:wa\.me|api\.whatsapp\.com|zalo\.me|m\.me)|tel:)[^"\']*)["\'][^>]*>.*?<\/a>|<input\b[^>]*type=["\']submit["\'][^>]*value=["\'][^"\']*(?:book|reserve|send|submit|enquire|đặt|gửi|tư\s+vấn)[^"\']*["\'][^>]*>)/is';
+		$cta_count   = preg_match_all( $cta_pattern, $hero_scope );
+		$above_fold  = self::get_above_fold_html( $hero_scope );
 		$has_above_fold_cta = (bool) preg_match( $cta_pattern, $above_fold )
 			|| (bool) preg_match( '/<form\b(?![^>]*(?:role=["\']search["\']|class=["\'][^"\']*search[^"\']*["\']))[^>]*>/i', $above_fold );
 
 		$has_whatsapp_or_chat = (bool) preg_match( '/(wa\.me|whatsapp|zalo\.me|m\.me|tawk\.to|crisp\.chat|livechat|href=["\']tel:)/i', $html );
 
 		$has_booking_form = false;
-		if ( preg_match_all( '/<form\b[^>]*>.*?<\/form>/is', $main_html, $form_matches ) ) {
+		if ( preg_match_all( '/<form\b[^>]*>.*?<\/form>/is', $hero_scope, $form_matches ) ) {
 			foreach ( $form_matches[0] as $form_html ) {
 				if ( preg_match( '/(?:role=["\']search["\']|class=["\'][^"\']*search[^"\']*["\']|name=["\']s["\'])/i', $form_html ) ) {
 					continue;
 				}
-				if ( preg_match( '/(?:email|phone|tel|name|date|booking|wpcf7|wpforms|fluentform|elementor-form|gravity|gform_wrapper)/i', $form_html ) ) {
+				if ( preg_match( '/(?:email|phone|tel|name|date|booking|tour|guest|pax|wpcf7|wpforms|fluentform|elementor-form|gravity|gform_wrapper)/i', $form_html ) ) {
 					$has_booking_form = true;
 					break;
 				}
 			}
 		}
 		if ( ! $has_booking_form ) {
-			$has_booking_form = (bool) preg_match( '/class=["\'][^"\']*(?:wpcf7|wpforms|fluentform|elementor-form|booking-form|gform_wrapper)[^"\']*["\']/i', $main_html );
+			$has_booking_form = (bool) preg_match( '/(?:class|id)=["\'][^"\']*(?:wpcf7|wpforms|fluentform|elementor-form|booking-form|form-booking|tour-booking|gform_wrapper)[^"\']*["\']/i', $hero_scope );
 		}
 
-		$has_pricing_info      = (bool) preg_match( '/(?:(?:\$|€|£|US\$)\s*\d|\d[\d.,]*\s*(?:\$|€|£)|(?:\d[\d.,]*)\s*(?:USD|VND|₫|đ)\b|(?:USD|VND)\s*\d|(?:price|giá|bảng giá|từ|from)\s*[:\-]?\s*(?:\$|€|£)?\d|\/\s*(?:pax|person|người|khách))/iu', $main_html );
-		$has_trust_signals     = (bool) preg_match( '/(tripadvisor|trustpilot|google\s*review|free\s*cancellation|money[\-\s]*back|certified|licensed|hủy\s*miễn\s*phí|cam\s*kết|đánh\s*giá\s*khách|khách\s*hàng\s*nói|AggregateRating)/iu', $html );
+		$has_pricing_info      = (bool) preg_match( '/(?:(?:\$|€|£|US\$)\s*\d|\d[\d.,]*\s*(?:\$|€|£)|(?:\d[\d.,]*)\s*(?:USD|VND|₫|đ)\b|(?:USD|VND)\s*\d|(?:price|giá|bảng giá|từ|from)\s*[:\-]?\s*(?:\$|€|£)?\d|\/\s*(?:pax|person|người|khách))/iu', $hero_scope );
+		$has_trust_signals     = (bool) preg_match( '/(tripadvisor|trustpilot|google\s*review|free\s*cancellation|money[\-\s]*back|certified|licensed|hủy\s*miễn\s*phí|cam\s*kết|đánh\s*giá\s*khách|khách\s*hàng\s*nói|AggregateRating|\b\d(?:\.\d)?\s*\/\s*5\b|\(\s*\d[\d,.]*\s*(?:reviews?|đánh\s*giá)\s*\)|\b\d[\d,.]*\+?\s*(?:reviews?|đánh\s*giá)\b)/iu', $html );
 		$has_commercial_schema = (bool) preg_match( '/"@type"\s*:\s*"(?:Product|Service|TouristTrip|Offer|LocalBusiness|AggregateRating)"/i', $html );
 
 		return array(
@@ -3178,6 +3274,74 @@ class SWA_Sync
 			'has_pricing_info'      => $has_pricing_info,
 			'has_trust_signals'     => $has_trust_signals,
 			'has_commercial_schema' => $has_commercial_schema,
+		);
+	}
+
+	/**
+	 * Extract concrete above-the-fold Hero elements (CTAs, prices, trust/review snippets, clean hero text)
+	 * so AI prompts and UI never hallucinate that existing hero elements are missing.
+	 */
+	public static function extract_hero_snapshot( string $html ): array {
+		$hero_scope = self::extract_body_without_chrome( $html );
+		$above_fold = self::get_above_fold_html( $hero_scope );
+
+		$above_fold_ctas = array();
+		if ( preg_match_all( '/<(a|button)\b([^>]*)>(.*?)<\/\1>/is', $above_fold, $matches, PREG_SET_ORDER ) ) {
+			foreach ( $matches as $m ) {
+				$attrs = $m[2] ?? '';
+				$text  = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $m[3] ?? '' ), ENT_QUOTES, 'UTF-8' ) ) );
+				$href  = '';
+				if ( preg_match( '/href=["\']([^"\']+)["\']/i', $attrs, $hm ) ) {
+					$href = $hm[1];
+				}
+				$is_cta = ( '' !== $text && preg_match( '/\b(book|reserve|enquire|inquire|quote|whatsapp|zalo|contact|buy|order|check\s+availability|đặt|liên\s+hệ|tư\s+vấn|báo\s+giá)\b/iu', $text ) )
+					|| ( '' !== $href && preg_match( '/(?:#[^"\']*(?:book|form|order|reserve|enquire|contact)|wa\.me|whatsapp|zalo\.me|tel:)/i', $href ) );
+				if ( $is_cta && '' !== $text ) {
+					$label = '' !== $href ? "{$text} ({$href})" : $text;
+					if ( ! in_array( $label, $above_fold_ctas, true ) ) {
+						$above_fold_ctas[] = $label;
+					}
+					if ( count( $above_fold_ctas ) >= 5 ) {
+						break;
+					}
+				}
+			}
+		}
+
+		$spaced_above_fold = str_replace( '><', '> <', $above_fold );
+		$hero_plain        = trim( preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $spaced_above_fold ), ENT_QUOTES, 'UTF-8' ) ) );
+
+		$price_snippets = array();
+		if ( preg_match_all( '/(?:(?:from|từ|price|giá)\s*[:\-]?\s*)?(?:\$|€|£|US\$)\s*\d[\d.,]*|(?:USD|VND)\s*\d[\d.,]*|\d[\d.,]*\s*(?:USD|VND|₫)/iu', $hero_plain, $pm ) ) {
+			foreach ( $pm[0] as $p_str ) {
+				$p_str = trim( $p_str );
+				if ( ! in_array( $p_str, $price_snippets, true ) ) {
+					$price_snippets[] = $p_str;
+				}
+				if ( count( $price_snippets ) >= 3 ) {
+					break;
+				}
+			}
+		}
+
+		$trust_snippets = array();
+		if ( preg_match_all( '/\b\d(?:\.\d)?\s*\/\s*5(?:\s*[-–—]?\s*\(\s*\d[\d,.]*\s*(?:reviews?|đánh\s*giá)\s*\))?|\b\d[\d,.]*\+?\s*(?:reviews?|đánh\s*giá)\b|free\s+cancellation|hủy\s+miễn\s+phí/iu', $hero_plain, $tm ) ) {
+			foreach ( $tm[0] as $t_str ) {
+				$t_str = trim( $t_str );
+				if ( ! in_array( $t_str, $trust_snippets, true ) ) {
+					$trust_snippets[] = $t_str;
+				}
+				if ( count( $trust_snippets ) >= 3 ) {
+					break;
+				}
+			}
+		}
+
+		return array(
+			'above_fold_ctas' => $above_fold_ctas,
+			'price_snippets'  => $price_snippets,
+			'trust_snippets'  => $trust_snippets,
+			'above_fold_text' => mb_substr( $hero_plain, 0, 1200 ),
 		);
 	}
 }

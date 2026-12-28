@@ -733,7 +733,7 @@ class SWA_Blog {
 	 *
 	 * @return array{data:array,model:string}|WP_Error
 	 */
-	private static function call_gemini_json(
+	public static function call_gemini_json(
 		string $prompt,
 		string $gemini_key,
 		bool $use_search_grounding = false,

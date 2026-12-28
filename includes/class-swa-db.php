@@ -652,7 +652,7 @@ class SWA_DB
 		if ($site_id > 0) {
 			return $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT * FROM {$table} WHERE site_id = %d OR site_id = 0 ORDER BY FIELD(status, 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
+					"SELECT * FROM {$table} WHERE site_id = %d OR site_id = 0 ORDER BY FIELD(status, 'rework', 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
 					$site_id
 				),
 				ARRAY_A
@@ -660,7 +660,7 @@ class SWA_DB
 		}
 
 		return $wpdb->get_results(
-			"SELECT * FROM {$table} ORDER BY FIELD(status, 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
+			"SELECT * FROM {$table} ORDER BY FIELD(status, 'rework', 'in_progress', 'todo', 'done', 'closed'), FIELD(priority, 'P1', 'P2', 'P3', 'P4'), id DESC",
 			ARRAY_A
 		);
 	}
@@ -721,7 +721,7 @@ class SWA_DB
 			return 0;
 		}
 
-		$rank_map = array('closed' => 4, 'done' => 3, 'in_progress' => 2, 'todo' => 1);
+		$rank_map = array('closed' => 5, 'done' => 4, 'rework' => 3, 'in_progress' => 2, 'todo' => 1);
 		$grouped  = array();
 		foreach ($rows as $row) {
 			$k = self::get_action_dedup_key($row);
@@ -815,7 +815,7 @@ class SWA_DB
 		$fields = array(
 			'site_id' => absint($data['site_id'] ?? 0),
 			'priority' => in_array($data['priority'] ?? '', array('P1', 'P2', 'P3', 'P4'), true) ? $data['priority'] : 'P2',
-			'status' => in_array($data['status'] ?? '', array('todo', 'in_progress', 'done', 'closed'), true) ? $data['status'] : 'todo',
+			'status' => in_array($data['status'] ?? '', array('todo', 'in_progress', 'rework', 'done', 'closed'), true) ? $data['status'] : 'todo',
 			'title' => sanitize_text_field($data['title'] ?? ''),
 			'evidence' => sanitize_textarea_field($data['evidence'] ?? ''),
 			'target_url' => esc_url_raw($data['target_url'] ?? ''),
@@ -892,7 +892,7 @@ class SWA_DB
 	public static function update_action_status(int $id, string $status): bool
 	{
 		global $wpdb;
-		if (!in_array($status, array('todo', 'in_progress', 'done', 'closed'), true)) {
+		if (!in_array($status, array('todo', 'in_progress', 'rework', 'done', 'closed'), true)) {
 			return false;
 		}
 		$now = current_time('mysql');
@@ -914,10 +914,10 @@ class SWA_DB
 	/**
 	 * Re-open a task with refreshed diagnosis (cause & solution) after failed post-fix check.
 	 */
-	public static function reopen_action(int $id, string $cause, string $solution, string $status = 'todo'): bool
+	public static function reopen_action(int $id, string $cause, string $solution, string $status = 'rework'): bool
 	{
 		global $wpdb;
-		if ($id <= 0 || !in_array($status, array('todo', 'in_progress'), true)) {
+		if ($id <= 0 || !in_array($status, array('todo', 'in_progress', 'rework'), true)) {
 			return false;
 		}
 		$fields = array(

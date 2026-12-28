@@ -292,24 +292,32 @@
 
 		if (!filtered.length) {
 			$('#swa-cta-pages-tbody').html(`
-				<tr><td colspan="6" style="color:var(--swa-color-muted);">
+				<tr><td colspan="7" style="color:var(--swa-color-muted);">
 					Chưa có dữ liệu phân bổ theo từng URL cho nhóm này (nếu sự kiện vừa phát sinh ở Realtime trong vài phút gần đây, GA4 cần 2–12 giờ để phân bổ về từng đường dẫn trang; hãy bấm <strong>Đồng bộ ngay</strong> sau).
 				</td></tr>
 			`);
 		} else {
-			$('#swa-cta-pages-tbody').html(filtered.map((r) => `
+			$('#swa-cta-pages-tbody').html(filtered.map((r) => {
+				const times = Array.isArray(r.click_times) ? r.click_times : [];
+				const lastClick = r.last_clicked_at || times[0] || '';
+				const extraHint = times.length > 1
+					? `<div style="font-size:11px;color:var(--swa-color-muted);" title="${escHtml(times.join(', '))}">+${times.length - 1} mốc gần đây (rê chuột để xem)</div>`
+					: '';
+				return `
 				<tr>
 					<td><strong>${escHtml(r.page_path || '/')}</strong></td>
 					<td>
 						<span class="swa-badge swa-badge--A">${escHtml(r.meta.cat)}</span>
 						<code style="font-size:11px;margin-left:4px;">${escHtml(r.event_name)}</code>
 					</td>
+					<td style="white-space:nowrap;">${lastClick ? `<span style="font-size:12px;">${escHtml(lastClick)}</span>${extraHint}` : '<span style="color:var(--swa-color-muted);">—</span>'}</td>
 					<td class="is-num"><strong>${fmtNum(r.event_count)}</strong></td>
 					<td class="is-num">${fmtNum(r.organic_count)}</td>
 					<td class="is-num">${fmtNum(r.key_events)}</td>
 					<td class="is-num">${fmtNum(r.users)}</td>
 				</tr>
-			`).join(''));
+				`;
+			}).join(''));
 		}
 
 		$card.show();
@@ -920,18 +928,25 @@
 			</div>
 		`).join('');
 
-		const lowCtrHtml = lowCtr.map((r) => `
-			<div class="swa-opp-row">
-				<div class="swa-opp-row__main">
-					<div class="swa-opp-row__title">${escHtml(r.query)} ${intentTag(r.intent)}</div>
-					<div class="swa-opp-row__sub">${escHtml(r.page_path)} · Điểm ưu tiên: <strong>${r.priority_score}</strong></div>
+		const lowCtrHtml = lowCtr.map((r) => {
+			const extraQ = Array.isArray(r.extra_queries) ? r.extra_queries : [];
+			const groupedNote = extraQ.length
+				? `<div class="swa-opp-row__sub" style="color:var(--swa-color-muted-fg);">Gom ${1 + extraQ.length} từ khóa cùng URL: ${escHtml(extraQ.slice(0, 3).join(', '))}${extraQ.length > 3 ? ` (+${extraQ.length - 3})` : ''}</div>`
+				: '';
+			return `
+				<div class="swa-opp-row">
+					<div class="swa-opp-row__main">
+						<div class="swa-opp-row__title">${escHtml(r.query)} ${intentTag(r.intent)}</div>
+						<div class="swa-opp-row__sub">${escHtml(r.page_path)} · Điểm ưu tiên: <strong>${r.priority_score}</strong></div>
+						${groupedNote}
+					</div>
+					<div class="swa-opp-row__stats" style="display:flex;align-items:center;gap:8px;">
+						<div>CTR ${r.ctr}%<br>${fmtNum(r.impressions)} impr</div>
+						${r.page_url ? `<button type="button" class="swa-btn swa-btn--primary swa-ctr-scan-btn" data-url="${escHtml(r.page_url)}" style="height:26px;padding:0 8px;font-size:11px;">Tăng CTR</button>` : ''}
+					</div>
 				</div>
-				<div class="swa-opp-row__stats" style="display:flex;align-items:center;gap:8px;">
-					<div>CTR ${r.ctr}%<br>${fmtNum(r.impressions)} impr</div>
-					${r.page_url ? `<button type="button" class="swa-btn swa-btn--primary swa-ctr-scan-btn" data-url="${escHtml(r.page_url)}" style="height:26px;padding:0 8px;font-size:11px;">Tăng CTR</button>` : ''}
-				</div>
-			</div>
-		`).join('');
+			`;
+		}).join('');
 		const page2Html = page2.map((r) => `
 			<div class="swa-opp-row">
 				<div class="swa-opp-row__main">
@@ -1084,7 +1099,7 @@
 				return `<button type="button" class="swa-btn swa-btn--primary swa-postfix-close-btn" data-id="${it.id}" style="height:28px;padding:0 10px;font-size:11.5px;" title="Đánh dấu task đã xác minh đạt chuẩn và đóng khỏi báo cáo">Đóng task</button>`;
 			}
 			if (it.needs_rework || it.verdict === 'declined') {
-				return `<button type="button" class="swa-btn swa-btn--secondary swa-postfix-rescan-btn" data-id="${it.id}" style="height:28px;padding:0 10px;font-size:11.5px;border-color:#dc2626;color:#dc2626;" title="Quét lại HTML/CRO/Keyword Mapping và mở lại task về Cần làm">Quét làm lại</button>`;
+				return `<button type="button" class="swa-btn swa-btn--secondary swa-postfix-rescan-btn" data-id="${it.id}" style="height:28px;padding:0 10px;font-size:11.5px;border-color:#dc2626;color:#dc2626;" title="Quét lại HTML/CRO/Keyword Mapping và chuyển task sang trạng thái Cần làm lại">Quét làm lại</button>`;
 			}
 			const rem14 = it.days_remaining !== undefined ? Number(it.days_remaining) : Math.max(1, 14 - Number(it.days_since || 0));
 			return `<span style="color:var(--swa-color-muted);font-size:11px;">Đang theo dõi (còn ${rem14} ngày)</span>`;
@@ -1139,7 +1154,7 @@
 			const base = a.baseline || {};
 			const curr = a.current_snap || {};
 			const isQueryTask = base.scope === 'query' || (base.scope !== 'url' && Boolean((a.target_query || '').trim()) && !(a.title || '').includes('[CRO/SXO]') && !(a.title || '').includes('[Internal Link]'));
-			const isTodo = a.status === 'todo';
+			const isTodo = a.status === 'todo' || a.status === 'rework';
 
 			const fmtVal = (v, isNum = true) => {
 				if (v === undefined || v === null || v === '') return '—';
@@ -1225,6 +1240,9 @@
 				return `<div style="font-size:11.5px;color:#475569;margin-top:3px;"><strong>Nguyên nhân:</strong> ${escHtml(rawCause)}</div>`;
 			};
 
+			const reworkBadge = a.status === 'rework'
+				? '<span class="swa-pill" style="font-size:10px;padding:1px 6px;margin-right:5px;vertical-align:middle;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:700;">Cần làm lại</span>'
+				: '';
 			const croBadge = isCroAction(a)
 				? '<span class="swa-pill swa-status-ok" style="font-size:10px;padding:1px 6px;margin-right:5px;vertical-align:middle;">CRO/SXO</span>'
 				: '';
@@ -1233,7 +1251,7 @@
 				<tr>
 					<td><span class="swa-prio-badge swa-prio--${a.priority}">${a.priority}</span></td>
 					<td>
-						${croBadge}<strong>${a.title}</strong>
+						${reworkBadge}${croBadge}<strong>${a.title}</strong>
 						${formatCauseHtml(a.cause)}
 						${a.solution ? `<div style="font-size:11.5px;color:#0f172a;margin-top:3px;"><strong>Giải pháp:</strong> ${escHtml(a.solution)}</div>` : ''}
 						${a.evidence ? `<div style="font-size:11px;color:#64748b;margin-top:2px;"><strong>Dữ liệu:</strong> ${escHtml(a.evidence)}</div>` : ''}
@@ -1249,6 +1267,7 @@
 					<td>${snapHtml}</td>
 					<td>
 						<select class="swa-select swa-action-status-select" data-id="${a.id}" style="min-width:130px;height:30px!important;font-size:12px!important;">
+							<option value="rework" ${a.status === 'rework' ? 'selected' : ''}>Cần làm lại</option>
 							<option value="todo" ${a.status === 'todo' ? 'selected' : ''}>Cần làm</option>
 							<option value="in_progress" ${a.status === 'in_progress' ? 'selected' : ''}>Đang triển khai</option>
 							<option value="done" ${a.status === 'done' ? 'selected' : ''}>Hoàn thành</option>
@@ -2983,7 +3002,7 @@
 			days
 		}).done((res) => {
 			if (res.success) {
-				showNotice('Đã quét lại HTML/CRO/Keyword Mapping, cập nhật Nguyên nhân & Giải pháp và mở lại task (Cần làm).', 'success');
+				showNotice('Đã quét lại HTML/CRO/Keyword Mapping, cập nhật Nguyên nhân & Giải pháp và chuyển task sang trạng thái Cần làm lại.', 'success');
 				loadDashboard();
 			} else {
 				$btn.prop('disabled', false).text('Quét làm lại');
@@ -3064,10 +3083,44 @@
 							<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-ctr-m-${idx}" style="height:26px;padding:0 8px;font-size:11px;">Sao chép</button>
 						</div>
 					`).join('')}
+					${(ai.h2_suggestions || []).length ? `
+						<div style="font-weight:600;font-size:12px;margin:12px 0 6px;">Gợi ý tối ưu thẻ H2 (Copy-ready):</div>
+						${ai.h2_suggestions.map((hs, idx) => {
+							const isAdd = hs.type === 'add';
+							const badgeStyle = isAdd
+								? 'background:#dcfce7;color:#166534;border:1px solid #86efac;'
+								: 'background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;';
+							const badgeLabel = isAdd ? 'Bổ sung H2 mới' : 'Viết lại H2 hiện có';
+							return `
+								<div style="padding:8px 10px;margin-bottom:8px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;">
+									<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
+										<span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;${badgeStyle}">${badgeLabel}</span>
+										${hs.current_h2 ? `<span style="font-size:11px;color:#64748b;">H2 hiện tại: <s>${escHtml(hs.current_h2)}</s></span>` : ''}
+									</div>
+									<div style="display:flex;gap:8px;align-items:center;">
+										<input type="text" id="swa-ctr-h2-${idx}" readonly value="${escHtml(hs.proposed_h2 || '')}" style="flex:1;font-size:12px;font-weight:600;padding:5px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;" />
+										<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-ctr-h2-${idx}" style="height:26px;padding:0 8px;font-size:11px;">Sao chép</button>
+									</div>
+									${hs.intro_paragraph ? `
+										<div style="margin-top:6px;font-size:11px;color:#475569;font-weight:600;">Đoạn mở đầu gợi ý (1–2 câu):</div>
+										<div style="display:flex;gap:8px;align-items:flex-start;margin-top:3px;">
+											<textarea id="swa-ctr-h2p-${idx}" rows="2" readonly style="flex:1;font-size:12px;padding:5px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;">${escHtml(hs.intro_paragraph)}</textarea>
+											<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-ctr-h2p-${idx}" style="height:26px;padding:0 8px;font-size:11px;">Sao chép</button>
+										</div>
+									` : ''}
+									${hs.reason ? `<div style="margin-top:4px;font-size:11px;color:#64748b;">${escHtml(hs.reason)}</div>` : ''}
+								</div>
+							`;
+						}).join('')}
+					` : ''}
 					${ai.rich_snippet_idea ? `<div style="margin-top:8px;font-size:12px;"><strong>Gợi ý Rich Snippet Schema:</strong> ${escHtml(ai.rich_snippet_idea)}</div>` : ''}
 					${(ai.action_checklist || []).length ? `<div style="margin-top:8px;font-size:12px;"><strong>Việc cần làm ngay:</strong><ul style="margin:4px 0 0 18px;">${ai.action_checklist.map((a) => `<li>${escHtml(a)}</li>`).join('')}</ul></div>` : ''}
 				</div>
-			` : `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>Nhập Google Gemini API Key trong Settings để AI tự viết sẵn 3 phương án Title &amp; Meta tăng CTR.</em></div>`;
+			` : (d.ai_error
+				? `<div style="margin-top:12px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;font-size:12px;color:#92400e;"><strong>Chưa tạo được phương án Title &amp; Meta bằng AI:</strong> ${escHtml(d.ai_error)}</div>`
+				: (d.has_gemini_key
+					? `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>AI chưa tạo được phương án cho trang này. Vui lòng bấm Quét lại để thử lại.</em></div>`
+					: `<div style="margin-top:12px;font-size:12px;color:var(--swa-color-muted);"><em>Nhập Google Gemini API Key trong Settings để AI tự viết sẵn 3 phương án Title &amp; Meta tăng CTR.</em></div>`));
 
 			const ruleActionsHtml = (d.actions || []).length
 				? `<div style="margin-top:10px;font-size:12px;"><strong>Giải pháp kỹ thuật On-page:</strong><ul style="margin:4px 0 0 18px;">${d.actions.map((a) => `<li>${escHtml(a)}</li>`).join('')}</ul></div>`
@@ -3329,12 +3382,17 @@
 					</div>
 					<div><strong>Focus Keyword (WP-Admin):</strong> <code>${escHtml(km.primary_keyword)}</code></div>
 					<div style="margin-top:3px;"><strong>Query đang xét:</strong> <code>${escHtml(d.query)}</code></div>
-					${!km.aligned ? `<div style="margin-top:6px;color:#991b1b;"><strong>Lý do:</strong> ${escHtml(km.reason)}.<br><strong>Khuyến nghị:</strong> Không nên nhồi query này làm từ khóa chính của trang; hãy đặt Internal Link anchor <code>${escHtml(d.query)}</code> trỏ về ${km.recommended_url ? `<a href="${escHtml(km.recommended_url)}" target="_blank" rel="noopener">${escHtml(km.recommended_url)}</a>` : 'trang trụ cột đúng chủ đề'}.</div>` : ''}
+					${!km.aligned ? `<div style="margin-top:6px;color:#991b1b;"><strong>Lý do:</strong> ${escHtml(km.reason)}.<br><strong>Khuyến nghị:</strong> Không nên nhồi query này làm từ khóa chính của trang; giữ Title/H1 theo <code>${escHtml(km.primary_keyword)}</code> và ${km.recommended_url ? `đặt Internal Link anchor <code>${escHtml(d.query)}</code> trỏ về <a href="${escHtml(km.recommended_url)}" target="_blank" rel="noopener">${escHtml(km.recommended_url)}</a>` : `tạo 1 trang/bài viết chuyên biệt cho <code>${escHtml(d.query)}</code> rồi đặt Internal Link trỏ sang (nếu có nhu cầu thực tế)`}.</div>` : ''}
 				</div>
 			` : '';
 
 			let summaryInnerHtml = '';
 			if (issueType === 'cro') {
+				const hs = d.hero_snapshot || null;
+				const hsParts = [];
+				if (hs?.above_fold_ctas?.length) hsParts.push(`CTA: <code>${escHtml(hs.above_fold_ctas.slice(0, 2).join(', '))}</code>`);
+				if (hs?.price_snippets?.length) hsParts.push(`Giá: <code>${escHtml(hs.price_snippets.slice(0, 2).join(', '))}</code>`);
+				if (hs?.trust_snippets?.length) hsParts.push(`Trust: <code>${escHtml(hs.trust_snippets.slice(0, 2).join(', '))}</code>`);
 				summaryInnerHtml = `
 					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a> · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong></div>
 					${d.cro_audit ? `
@@ -3349,6 +3407,7 @@
 							<span>Commercial Schema: ${yn(d.has_commercial_schema)}</span>
 						</div>
 					` : ''}
+					${hsParts.length ? `<div style="margin-top:6px;font-size:11.5px;color:#065f46;"><strong>Hero đã nhận diện:</strong> ${hsParts.join(' · ')}</div>` : ''}
 				`;
 			} else if (issueType === 'ctr') {
 				const tLen = Number(d.title_len || (d.title || '').length);
@@ -3374,14 +3433,15 @@
 			} else {
 				summaryInnerHtml = `
 					<div><strong>URL:</strong> <a href="${escHtml(d.url)}" target="_blank" rel="noopener">${escHtml(d.url)}</a></div>
-					<div style="margin-top:4px;"><strong>Từ khóa mục tiêu:</strong> <code>${escHtml(d.query || '—')}</code> · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong> · Số lần lặp từ khóa: <strong>${d.kw_count || 0}</strong></div>
+					<div style="margin-top:4px;"><strong>Focus Keyword:</strong> <code>${escHtml(d.focus_keyword || d.primary_keyword || d.query || '—')}</code>${d.gsc_query && d.gsc_query !== (d.focus_keyword || d.primary_keyword) ? ` · <strong>Query GSC:</strong> <code>${escHtml(d.gsc_query)}</code>` : ''} · Số từ: <strong>${fmtNum(d.word_count || 0)}</strong> · Số lần lặp FK: <strong>${d.kw_count || 0}</strong></div>
 					<div style="margin-top:6px;display:flex;gap:12px;flex-wrap:wrap;">
 						<span>Title: ${yn(d.kw_in_title)}</span>
 						<span>H1: ${yn(d.kw_in_h1)}</span>
 						<span>H2: ${yn(d.kw_in_h2)}</span>
 						<span>FAQPage Schema: ${yn(d.has_faq_schema)}</span>
 					</div>
-					<div style="margin-top:8px;"><strong>H1 hiện tại (${(d.h1 || []).length}):</strong> ${(d.h1 || []).length ? escHtml(d.h1.join(' | ')) : '<em>Trống</em>'}</div>
+					<div style="margin-top:8px;"><strong>SEO Title hiện tại (${Number(d.title_len || (d.title || '').length)} ký tự):</strong> ${d.title ? escHtml(d.title) : '<em>Trống</em>'}</div>
+					<div style="margin-top:4px;"><strong>H1 hiện tại (${(d.h1 || []).length}):</strong> ${(d.h1 || []).length ? escHtml(d.h1.join(' | ')) : '<em>Trống</em>'}</div>
 					<div style="margin-top:4px;"><strong>H2 hiện tại (${(d.h2 || []).length}):</strong> ${(d.h2 || []).length ? escHtml(d.h2.slice(0, 8).join(' · ')) : '<em>Trống</em>'}</div>
 					${(d.h3 || []).length ? `<div style="margin-top:4px;"><strong>H3 hiện tại (${d.h3.length}):</strong> ${escHtml(d.h3.slice(0, 8).join(' · '))}</div>` : ''}
 					${d.cro_audit ? `
@@ -3443,9 +3503,12 @@
 				</tr>
 			`).join('');
 
+			const ilHeading = (km && !km.aligned && km.recommended_url)
+				? `3–5 Bài viết liên quan trên Domain để đặt Internal Link trỏ về trang đích (${escHtml(km.recommended_url)}):`
+				: '3–5 Bài viết liên quan trên Domain để đặt Internal Link:';
 			const ilHtml = showIl ? `
 				<div style="margin-top:12px;">
-					<strong style="font-size:12.5px;">3–5 Bài viết liên quan trên Domain để đặt Internal Link:</strong>
+					<strong style="font-size:12.5px;">${ilHeading}</strong>
 					<table class="swa-lp-table" style="margin-top:6px;">
 						<thead><tr><th>Trang nguồn đặt link</th><th>Trạng thái</th><th>Vị trí chèn trên trang nguồn</th><th>Anchor text gợi ý</th></tr></thead>
 						<tbody>${ilRows || '<tr><td colspan="4">Chưa tìm thấy URL liên quan khác trong danh sách theo dõi.</td></tr>'}</tbody>
@@ -3465,6 +3528,23 @@
 			const legacyHeadings = (ai?.suggested_headings || []).map((h) => `<li><strong>${escHtml(h.tag || 'H2')}:</strong> ${escHtml(h.text || '')}</li>`).join('');
 
 			const tailoredActions = (ai?.tailored_actions || []).map((act) => `<li>${escHtml(act)}</li>`).join('');
+			const copyBox = (id, label, val) => val ? `
+				<div style="margin-top:8px;">
+					<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+						<strong style="font-size:11.5px;">${escHtml(label)} (${val.length} ký tự):</strong>
+						<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="${id}" style="height:22px;padding:0 8px;font-size:11px;">Sao chép</button>
+					</div>
+					<input id="${id}" type="text" readonly value="${escHtml(val)}" style="width:100%;font-size:12px;padding:6px 8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;" />
+				</div>
+			` : '';
+			const proposedMetaHtml = (ai?.proposed_title || ai?.proposed_meta || ai?.proposed_h1) ? `
+				<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:#fff;border:1px solid #bfdbfe;">
+					<div style="font-weight:700;color:#1e40af;font-size:12px;margin-bottom:4px;">Bản đề xuất Copy-Paste (theo Focus Keyword chính thức)</div>
+					${copyBox('swa-top10-prop-title', 'SEO Title mới đề xuất', ai.proposed_title || '')}
+					${copyBox('swa-top10-prop-meta', 'Meta Description mới đề xuất', ai.proposed_meta || '')}
+					${copyBox('swa-top10-prop-h1', 'H1 mới đề xuất', ai.proposed_h1 || '')}
+				</div>
+			` : '';
 			const rootCauseAiHtml = (ai?.issue_focus_diagnosis || tailoredActions) ? `
 				<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:#fff;border-left:4px solid #2563eb;font-size:12px;">
 					<div style="font-weight:700;color:#1e40af;margin-bottom:4px;">Gợi ý nâng cao từ Gemini AI</div>
@@ -3473,18 +3553,20 @@
 				</div>
 			` : '';
 
+			const showHeadingSection = issueType === 'content' || (issueType === 'cannibalization' && (!km || km.aligned));
 			const aiHtml = ai ? `
 				<div style="margin-top:14px;padding:12px;border:1px solid #2563eb;border-radius:8px;background:#eff6ff;">
 					${rootCauseAiHtml}
-					${(issueType === 'content' || issueType === 'cannibalization') && ai.heading_diagnosis ? `<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1e40af;">Hướng dẫn sửa Heading &amp; Nội dung</div><p style="font-size:12px;margin:0 0 8px;">${escHtml(ai.heading_diagnosis)}</p>` : ''}
-					${(issueType === 'content' || issueType === 'cannibalization') && repRows ? `
+					${proposedMetaHtml}
+					${showHeadingSection && ai.heading_diagnosis ? `<div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1e40af;">Hướng dẫn sửa Heading &amp; Nội dung</div><p style="font-size:12px;margin:0 0 8px;">${escHtml(ai.heading_diagnosis)}</p>` : ''}
+					${showHeadingSection && repRows ? `
 						<table class="swa-lp-table" style="margin-bottom:10px;background:#fff;">
 							<thead><tr><th>Thao tác</th><th>Chỗ cần sửa / Vị trí hiện tại</th><th>Đổi thành / Thêm mới</th><th>Lý do</th></tr></thead>
 							<tbody>${repRows}</tbody>
 						</table>
-					` : ((issueType === 'content' || issueType === 'cannibalization') && legacyHeadings ? `<ul style="margin:0 0 10px 18px;font-size:12px;">${legacyHeadings}</ul>` : '')}
-					${(issueType === 'content' || issueType === 'cannibalization') && ai.insert_location ? `<div style="margin-bottom:8px;padding:7px 10px;background:#fff;border-left:3px solid #2563eb;font-size:12px;"><strong>Vị trí dán Section mới:</strong> ${escHtml(ai.insert_location)}</div>` : ''}
-					${(issueType === 'content' || issueType === 'cannibalization') && ai.deep_section_html ? `
+					` : (showHeadingSection && legacyHeadings ? `<ul style="margin:0 0 10px 18px;font-size:12px;">${legacyHeadings}</ul>` : '')}
+					${showHeadingSection && ai.insert_location ? `<div style="margin-bottom:8px;padding:7px 10px;background:#fff;border-left:3px solid #2563eb;font-size:12px;"><strong>Vị trí dán Section mới:</strong> ${escHtml(ai.insert_location)}</div>` : ''}
+					${showHeadingSection && ai.deep_section_html ? `
 						<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
 							<strong style="font-size:12px;">Section chuyên sâu (HTML dán thẳng vào bài viết):</strong>
 							<button type="button" class="swa-btn swa-btn--secondary swa-copy-field-btn" data-target="swa-top10-sec-html" style="height:24px;padding:0 8px;font-size:11px;">Sao chép</button>
@@ -3704,7 +3786,8 @@
 		const actions = Array.isArray(d.actions) ? d.actions : [];
 		const doneCount = actions.filter((a) => a.status === 'done' || a.status === 'closed').length;
 		const progCount = actions.filter((a) => a.status === 'in_progress').length;
-		const todoCount = actions.filter((a) => a.status === 'todo').length;
+		const reworkCount = actions.filter((a) => a.status === 'rework').length;
+		const todoCount = actions.filter((a) => a.status === 'todo' || a.status === 'rework').length;
 		const topActions = actions.filter((a) => a.status !== 'done' && a.status !== 'closed' && (a.priority === 'P1' || a.priority === 'P2')).slice(0, 10);
 
 		const pf = d.post_fix_report || {};
@@ -3759,7 +3842,7 @@
 			<td>${escHtml(a.title)}</td>
 			<td>${escHtml(a.target_url || 'Toàn site')}</td>
 			<td>${escHtml(a.expected_kpi || '')}</td>
-			<td>${a.status === 'in_progress' ? 'Đang triển khai' : 'Cần làm'}</td>
+			<td>${a.status === 'rework' ? 'Cần làm lại' : (a.status === 'in_progress' ? 'Đang triển khai' : 'Cần làm')}</td>
 		</tr>`).join('') || '<tr><td colspan="5">Không còn task P1/P2 tồn đọng.</td></tr>';
 
 		const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo SEO Executive - ${escHtml(domainName)}</title>
