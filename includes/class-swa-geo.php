@@ -1143,7 +1143,7 @@ class SWA_GEO {
 		if ( ! $force_refresh ) {
 			$cached = get_post_meta( $site_id, $cache_key, true );
 			$dec    = is_string( $cached ) ? json_decode( $cached, true ) : array();
-			if ( is_array( $dec ) && ! empty( $dec['direct_answer'] ) ) {
+			if ( is_array( $dec ) && ! empty( $dec['direct_answer'] ) && isset( $dec['suggested_meta'] ) ) {
 				return $dec;
 			}
 		}
@@ -1172,6 +1172,28 @@ class SWA_GEO {
 		}
 
 		$norm_p      = SWA_Sync::normalize_path( $url );
+		$focus_kw    = '';
+		foreach ( SWA_DB::get_site_links( $site_id ) as $lk ) {
+			$lk_arr = is_object( $lk ) ? get_object_vars( $lk ) : (array) $lk;
+			if ( SWA_Sync::normalize_path( (string) ( $lk_arr['url'] ?? '' ) ) === $norm_p && ! empty( $lk_arr['primary_keyword'] ) ) {
+				$parts    = array_values( array_filter( array_map( 'trim', explode( ',', (string) $lk_arr['primary_keyword'] ) ) ) );
+				$focus_kw = $parts[0] ?? '';
+				break;
+			}
+		}
+		if ( '' === $focus_kw && function_exists( 'url_to_postid' ) ) {
+			$pid = url_to_postid( $url );
+			if ( $pid > 0 ) {
+				$rm = (string) get_post_meta( $pid, 'rank_math_focus_keyword', true );
+				$yk = (string) get_post_meta( $pid, '_yoast_wpseo_focuskw', true );
+				$raw_kw = '' !== trim( $rm ) ? $rm : $yk;
+				if ( '' !== trim( $raw_kw ) ) {
+					$parts    = array_values( array_filter( array_map( 'trim', explode( ',', $raw_kw ) ) ) );
+					$focus_kw = $parts[0] ?? '';
+				}
+			}
+		}
+
 		$raw_queries = SWA_DB::get_site_queries( $site_id, 28 );
 		$top_queries = array();
 		foreach ( $raw_queries as $qr ) {
@@ -1182,13 +1204,24 @@ class SWA_GEO {
 				}
 			}
 		}
+		if ( '' === $focus_kw && ! empty( $top_queries[0] ) ) {
+			$focus_kw = trim( (string) $top_queries[0] );
+		}
 
 		$prompt = "You are an expert GEO (Generative Engine Optimization) & SEO strategist.\n"
 			. "Evaluate and optimize the webpage below across 8 GEO criteria, with SPECIAL FOCUS on Information Gain (unique, first-hand, non-generic insights).\n"
 			. "IMPORTANT LANGUAGE RULES:\n"
 			. "- Write ALL `criteria_scores` notes (`note`) and `information_gain_ideas` in VIETNAMESE (concise, clear, actionable).\n"
-			. "- Write `suggested_title`, `suggested_h2`, `direct_answer`, `summary_table_html`, `faq_items`, and `faq_schema_json` in the SAME language as the webpage content.\n"
+			. "- Write `suggested_title`, `suggested_meta`, `suggested_h2`, `direct_answer`, `summary_table_html`, `faq_items`, and `faq_schema_json` in the SAME language as the webpage content.\n"
+			. "STRICT SEO TITLE & META DESCRIPTION RULES (`seo-meta-writer`):\n"
+			. "- `suggested_title` (must be suitable for both H1 and SEO Meta Title): 50-60 characters INCLUDING spaces (NEVER exceed 60 chars), written in Title Case.\n"
+			. ( '' !== $focus_kw ? "- Put the exact Focus Keyword `{$focus_kw}` in the FIRST HALF of `suggested_title` (do NOT split or reorder words inside `{$focus_kw}`).\n" : '' )
+			. "- Use at most ONE separator (`:` or `-`), use `and` instead of `&`, NEVER use em/en dashes (`—`, `–`), emojis, all-caps, or specific prices in `suggested_title`.\n"
+			. "- `suggested_meta`: 120-150 characters (HARD MAX 155 characters), 1-2 concise sentences.\n"
+			. ( '' !== $focus_kw ? "- `suggested_meta` MUST contain the EXACT contiguous Focus Keyword phrase `{$focus_kw}` (case-insensitive; do NOT split or reorder words inside `{$focus_kw}`).\n" : '' )
+			. "- NEVER echo `suggested_title` at the start of `suggested_meta`, NEVER use generic CTAs (`Book now!`, `Learn more now!`), NEVER use quotes/emojis/`—`/`–`, and NEVER use banned AI phrases (`Ultimate guide`, `Everything you need to know`, `Delve into`, `In today's fast-paced world`, `Look no further`).\n"
 			. "URL: {$url}\n"
+			. ( '' !== $focus_kw ? "Official Focus Keyword: {$focus_kw}\n" : '' )
 			. "Current Title: {$title}\n"
 			. 'Top GSC Queries: ' . ( ! empty( $top_queries ) ? implode( ', ', $top_queries ) : 'N/A' ) . "\n"
 			. "Page Content Excerpt:\n{$body_text}\n\n"
@@ -1205,7 +1238,8 @@ class SWA_GEO {
 			. "    \"content_structure\": {\"score\": 0, \"note\": \"...\"}\n"
 			. "  },\n"
 			. "  \"information_gain_ideas\": [\"Unique first-hand tip/data point #1 missing from generic articles\", \"Unique tip #2\", \"Unique tip #3\"],\n"
-			. "  \"suggested_title\": \"Optimized SEO/GEO Title\",\n"
+			. "  \"suggested_title\": \"50-60 char Title Case SEO Title with Focus Keyword in first half\",\n"
+			. "  \"suggested_meta\": \"120-155 char Meta Description containing exact contiguous Focus Keyword\",\n"
 			. "  \"suggested_h2\": \"2-3 conversational question H2 headings separated by |\",\n"
 			. "  \"direct_answer\": \"A 40-60 word factual, direct-answer summary paragraph ideal for AI Overviews & ChatGPT citations\",\n"
 			. "  \"summary_table_html\": \"Clean HTML <table> or <ul> summarizing key facts/prices/highlights extracted from the page\",\n"
@@ -1280,8 +1314,14 @@ class SWA_GEO {
 			return $last_err;
 		}
 
-		$parsed['url']          = $url;
-		$parsed['generated_at'] = current_time( 'mysql' );
+		$parsed['suggested_title'] = trim( str_replace( array( '—', '–' ), '-', (string) ( $parsed['suggested_title'] ?? '' ) ) );
+		$parsed['suggested_meta']  = trim( str_replace( array( '—', '–' ), '-', (string) ( $parsed['suggested_meta'] ?? '' ) ) );
+		if ( '' !== $focus_kw && '' !== $parsed['suggested_meta'] && class_exists( 'SWA_Blog' ) ) {
+			$parsed['suggested_meta'] = SWA_Blog::ensure_focus_keyword_in_meta_desc( $parsed['suggested_meta'], $focus_kw );
+		}
+		$parsed['focus_keyword'] = $focus_kw;
+		$parsed['url']           = $url;
+		$parsed['generated_at']  = current_time( 'mysql' );
 		update_post_meta( $site_id, $cache_key, wp_slash( wp_json_encode( $parsed, JSON_UNESCAPED_UNICODE ) ) );
 
 		return $parsed;

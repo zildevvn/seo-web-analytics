@@ -2848,17 +2848,23 @@
 					<textarea id="${id}" rows="${rows}" readonly style="font-family:var(--swa-font-mono);font-size:12px;"></textarea>
 				</div>
 			`;
+			const titleLen = (d.suggested_title || '').length;
+			const metaLen = (d.suggested_meta || '').length;
 			$('#swa-geo-opt-body').html(
 				scoresHtml +
 				(igIdeas ? block('Điểm nhấn thông tin độc đáo cần bổ sung (Thông tin thực tế / Khác biệt)', 'geo-opt-ig', '', 4) : '') +
-				block('1. Gợi ý Tiêu đề SEO & Thẻ H2 (Dạng câu hỏi tự nhiên)', 'geo-opt-title', '', 2) +
+				block(`1a. Tiêu đề SEO chuẩn (H1 = Meta Title — ${titleLen} ký tự)`, 'geo-opt-title', '', 2) +
+				block(`1b. Meta Description chuẩn (${metaLen} ký tự)`, 'geo-opt-meta', '', 2) +
+				block('1c. Thẻ H2 (Dạng câu hỏi tự nhiên)', 'geo-opt-h2', '', 2) +
 				block('2. Đoạn trả lời trực tiếp (40–60 từ — dán ngay đầu bài)', 'geo-opt-direct', '', 3) +
 				block('3. Bảng tóm tắt / Danh sách HTML (cho AI dễ trích xuất)', 'geo-opt-table', '', 5) +
 				block('4. Bộ câu hỏi FAQ (Hỏi–Đáp)', 'geo-opt-faq', '', 5) +
 				block('5. Mã Schema FAQPage (JSON-LD)', 'geo-opt-schema', '', 5)
 			);
 			if (igIdeas) $('#geo-opt-ig').val(`- ${igIdeas}`);
-			$('#geo-opt-title').val(`Title: ${d.suggested_title || ''}\nH2: ${d.suggested_h2 || ''}`);
+			$('#geo-opt-title').val(d.suggested_title || '');
+			$('#geo-opt-meta').val(d.suggested_meta || '');
+			$('#geo-opt-h2').val(d.suggested_h2 || '');
 			$('#geo-opt-direct').val(d.direct_answer || '');
 			$('#geo-opt-table').val(d.summary_table_html || '');
 			$('#geo-opt-faq').val(faqsText);
